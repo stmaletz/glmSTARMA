@@ -1,19 +1,21 @@
-/* 
+/*
 -----------------------------------------------------------------------------
     File: family_normal.cpp
-    Purpose: Implementation of Normal family for different link functions
+    Purpose: Implement Gaussian sampling, likelihood and link functions
     Author: Steffen Maletz
-    Last modified: 2026-07-15
+    Last modified: 2026-12-17
 -----------------------------------------------------------------------------
 */
 
 #include "glmstarma.h"
+#include "family_distributions.h"
 
 /*
     Random number generators for Normal family
     Uses inversion method for dependence case
 */
 
+// `expectation` supplies the mean at each location.
 const arma::vec Normal::random_observation_independent(const arma::vec &expectation) const
 {
   if(!this->const_dispersion && dispersion_matrix.n_cols != 1)
@@ -31,6 +33,8 @@ const arma::vec Normal::random_observation_independent(const arma::vec &expectat
   return observations;
 }
 
+// Draw with copula dependence across locations.
+// `expectation` supplies the mean at each location.
 const arma::vec Normal::random_observation(const arma::vec &expectation) const
 {
     if(!this->const_dispersion && dispersion_matrix.n_cols != 1)
@@ -50,6 +54,8 @@ const arma::vec Normal::random_observation(const arma::vec &expectation) const
 }
 
 
+// Draw independently across locations.
+// `expectation` and `dispersion_` supply the means and dispersions by location.
 const arma::vec Normal::random_observation_independent(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
   arma::vec observations(expectation.n_elem, arma::fill::randn);
@@ -58,6 +64,8 @@ const arma::vec Normal::random_observation_independent(const arma::vec &expectat
   return observations;
 }
 
+// Draw with copula dependence across locations.
+// `expectation` and `dispersion_` supply the means and dispersions by location.
 const arma::vec Normal::random_observation(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
     arma::vec observations(expectation.n_elem, arma::fill::zeros);
@@ -77,7 +85,8 @@ const arma::vec Normal::random_observation(const arma::vec &expectation, const a
   Log-Likelihood for Normal family
 */
 
-const double Normal::log_likelihood(const double &observation, const double &expectation, const double &dispersion_) const 
+// `observation` is the response and `expectation` is its mean, with dispersion `dispersion_`.
+const double Normal::log_likelihood(const double &observation, const double &expectation, const double &dispersion_, arma::uword) const 
 {
   return R::dnorm(observation, expectation, std::sqrt(dispersion_), true);
 }
@@ -86,12 +95,15 @@ const double Normal::log_likelihood(const double &observation, const double &exp
   Deviance and Pearson residuals for Normal family
 */
 
-const double Normal::deviance_residual(const double &observation, const double &expectation) const
+// `observation` is the response and `expectation` is its fitted mean.
+const double Normal::deviance_residual(const double &observation, const double &expectation, arma::uword) const
 {
     return std::pow(observation - expectation, 2);
 }
 
-const double Normal::pearson_residual(const double &observation, const double &expectation) const
+// Compute the squared residual.
+// `observation` is the response and `expectation` is its fitted mean.
+const double Normal::pearson_residual(const double &observation, const double &expectation, arma::uword) const
 {
     return std::pow(observation - expectation, 2);
 }
@@ -101,12 +113,14 @@ const double Normal::pearson_residual(const double &observation, const double &e
   Additional methods for Normal family
 */
 
+// Check that all candidate Gaussian means in `x` are finite.
 const bool Normal::valid_expectation(const arma::mat &x) const 
 {
   return x.is_finite();
 }
 
-const arma::mat Normal::variance_fun(const arma::mat &link_values, const arma::mat &dispersion_) const
+// Return `dispersion_` as the Gaussian variance.
+const arma::mat Normal::variance_fun(const arma::mat &, const arma::mat &dispersion_) const
 {
     return dispersion_;
 }
@@ -129,50 +143,44 @@ const arma::mat Normal::variance_fun(const arma::mat &link_values, const arma::m
 
 class LinearNormal : public Normal {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the Gaussian family with an identity link.
+    // Dispersion may be shared or vary by location or time.
+    // `copula_obj` optionally supplies dependence across locations.
     LinearNormal(const Rcpp::RObject &dispersion, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Normal(dispersion, true, false, copula_obj, "identity"){};
-    LinearNormal(const Rcpp::RObject &dispersion) : Normal(dispersion, true, false, "identity"){};
+    // Destroy the LinearNormal object.
     ~LinearNormal() = default;
 };
 
 
-const double LinearNormal::inverse_link(const double x) const
+// Map link value `x` to a mean with the identity inverse link.
+const double LinearNormal::inverse_link(const double x, arma::uword) const
 {
   return x;
 }
 
-const double LinearNormal::link(const double x) const
+// Map mean `x` to the link scale with the identity link.
+const double LinearNormal::link(const double x, arma::uword) const
 {
   return x;
 }
 
-const double LinearNormal::derivative_inverse_link(const double x) const
+// Evaluate the identity inverse-link slope at link value `x`.
+const double LinearNormal::derivative_inverse_link(const double x, arma::uword) const
 {
   return 1.0;
 }
 
 
-const double LinearNormal::observation_trafo(const double x) const
+// Use observed value `x` directly in autoregression.
+const double LinearNormal::observation_trafo(const double x, arma::uword) const
 {
   return x;
 }
-
-const double LinearNormal::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double LinearNormal::derivative_link_trafo(const double x) const
-{
-  return 1.0;
-}
-
 
 
 /*
@@ -185,50 +193,45 @@ const double LinearNormal::derivative_link_trafo(const double x) const
 
 class LogNormal : public Normal {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the Gaussian family with a log link.
+    // Dispersion may be shared or vary by location or time.
+    // `copula_obj` optionally supplies dependence across locations.
     LogNormal(const Rcpp::RObject &dispersion, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Normal(dispersion, true, false, copula_obj, "log"){};
-    LogNormal(const Rcpp::RObject &dispersion) : Normal(dispersion, true, false, "log"){};
+    // Destroy the LogNormal object.
     ~LogNormal() = default;
 };
 
 
-const double LogNormal::inverse_link(const double x) const
+// Map link value `x` to a mean with the log inverse link.
+const double LogNormal::inverse_link(const double x, arma::uword) const
 {
   return exp(x);
 }
 
-const double LogNormal::link(const double x) const
+// Map mean `x` to the link scale with the log link.
+const double LogNormal::link(const double x, arma::uword) const
 {
   return std::log(x);
 }
 
-const double LogNormal::derivative_inverse_link(const double x) const
+// Evaluate the log inverse-link slope at link value `x`.
+const double LogNormal::derivative_inverse_link(const double x, arma::uword) const
 {
   return exp(x);
 }
 
 
-const double LogNormal::observation_trafo(const double x) const
+// Use the log of the absolute observation `x`, with a small positive substitute for zero.
+const double LogNormal::observation_trafo(const double x, arma::uword) const
 {
     double y = x < 0 ? -x : x;
     y = (y == 0.0) ? 1e-8 : y;
     return log(y);
-}
-
-const double LogNormal::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double LogNormal::derivative_link_trafo(const double x) const
-{
-  return 1.0;
 }
 
 
@@ -241,52 +244,49 @@ const double LogNormal::derivative_link_trafo(const double x) const
 
 class InverseNormal : public Normal {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the Gaussian family with a reciprocal link.
+    // Dispersion may be shared or vary by location or time.
+    // `copula_obj` optionally supplies dependence across locations.
     InverseNormal(const Rcpp::RObject &dispersion, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Normal(dispersion, true, true, copula_obj, "inverse"){};
-    InverseNormal(const Rcpp::RObject &dispersion) : Normal(dispersion, true, true, "inverse"){};
+    // Destroy the InverseNormal object.
     ~InverseNormal() = default;
 };
 
 
-const double InverseNormal::inverse_link(const double x) const
+// Map link value `x` to a mean with the reciprocal inverse link.
+const double InverseNormal::inverse_link(const double x, arma::uword) const
 {
   return 1.0 / x;
 }
 
-const double InverseNormal::link(const double x) const
+// Map mean `x` to the link scale with the reciprocal link.
+const double InverseNormal::link(const double x, arma::uword) const
 {
   return 1.0 / x;
 }
 
-const double InverseNormal::derivative_inverse_link(const double x) const
+// Evaluate the reciprocal inverse-link slope at link value `x`.
+const double InverseNormal::derivative_inverse_link(const double x, arma::uword) const
 {
   return -1.0 / (x * x);
 }
 
 
-const double InverseNormal::observation_trafo(const double x) const
+// Use the reciprocal of observed value `x` for autoregression.
+const double InverseNormal::observation_trafo(const double x, arma::uword) const
 {
   return 1.0 / x;
 }
 
-const double InverseNormal::link_trafo(const double x) const
-{
-  return x;
-}
 
-const double InverseNormal::derivative_link_trafo(const double x) const
-{
-  return 1.0;
-}
-
-
-Normal* Normal::create(const Rcpp::List &family, Rcpp::S4& copula_obj)
+// Create the Gaussian family with the configured link.
+// `family` supplies the R family settings, and `copula_obj` supplies spatial dependence.
+Normal* Normal::create(const Rcpp::List &family, const Rcpp::Nullable<Rcpp::S4> &copula_obj)
 {
   std::string link = Rcpp::as<std::string>(family["link"]);
   Rcpp::RObject dispersion_ = family["dispersion"];
@@ -307,29 +307,3 @@ Normal* Normal::create(const Rcpp::List &family, Rcpp::S4& copula_obj)
     throw std::invalid_argument("The desired link is currently not yet implemented.");
   }
 }
-
-Normal* Normal::create(const Rcpp::List &family)
-{
-  
-  std::string link = Rcpp::as<std::string>(family["link"]);
-  Rcpp::RObject dispersion_ = family["dispersion"];
-  if(link == "log")
-  {
-    return new LogNormal(dispersion_);
-  } 
-  else if(link == "identity") 
-  {
-    return new LinearNormal(dispersion_);
-  } 
-  else if(link == "inverse") 
-  {
-    return new InverseNormal(dispersion_);
-  } 
-  else
-  {
-    throw std::invalid_argument("The desired link is currently not yet implemented.");
-  }
-}
-
-
-

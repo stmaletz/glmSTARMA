@@ -1,8 +1,8 @@
 # -----------------------------------------------------------------------------
 # File: generateW.R
-# Purpose: Implement function to generate spatial weight matrices for simulation
+# Purpose: Construct, summarize and plot spatial weight matrices
 # Author: Steffen Maletz
-# Last modified: 2026-08-12
+# Last modified: 2026-12-17
 # -----------------------------------------------------------------------------
 
 #' @rdname generateW
@@ -18,8 +18,8 @@
 #' @return A list of (row normalized) spatial weight matrices.
 #' @details 
 #' The function generates spatial weight matrices for different types of neighborhood structures. The options are:
-#' * "rectangle" - A regular rectangular grid (2 dimensional) with `width` columns and `dim / width` rows. The spatial order is defined by the Euclidean distances between locations.
-#' * "line" - Locations are placed on a line (1 dimensional). The spatial order is defined by the Euclidean distances between locations.
+#' * "rectangle" - A regular rectangular grid (2 dimensional) with `width` columns and `dim / width` rows. The spatial order is defined by the Euclidean distances between locations. Rows for locations with no neighbors at a given order contain zeros. The maximum order equals the number of distinct positive distances in the grid.
+#' * "line" - Locations are placed on a line (1 dimensional). The spatial order is the distance between locations, up to `dim - 1`. Rows for locations with no neighbors at a given order contain zeros.
 #' * "circle" - Locations are placed on a circle. The spatial order is defined by the Euclidean distances between locations. In contrast to the "line" neighborhood, there are no boundary locations.
 #' * "full" - Generates a list with `dim^2` matrices. Allows simulation/fitting of a full time series model without any restrictions in dependencies between the locations. Not recommended if `dim` is large.
 #' * "independent" - Generates a list with `dim` matrices. Each matrix is a spatial weight matrix with a single 1 in the diagonal. Allows simultaneously simulation/fitting of `dim` univariate time series models without spatial dependencies.
@@ -56,6 +56,16 @@ generateW <- function(method = c("rectangle", "line", "circle", "full", "indepen
 
 
 
+#' Generate a separate weight matrix for each ordered pair
+#'
+#' @details
+#' **Callers**
+#'
+#' - generateW() when method is full.
+#' @param dim Number of locations.
+#' @param ... Additional arguments forwarded by generateW().
+#' @return A list of dim squared matrices, each with a single weight of one.
+#' @noRd
 generateW.full <- function(dim, ...) {
   W <- vector(mode = "list", length = dim^2)
   for (i in seq_len(dim^2)) {
@@ -68,6 +78,16 @@ generateW.full <- function(dim, ...) {
 
 
 
+#' Generate a separate diagonal weight matrix for each location
+#'
+#' @details
+#' **Callers**
+#'
+#' - generateW() when method is independent.
+#' @param dim Number of locations.
+#' @param ... Additional arguments forwarded by generateW().
+#' @return A list with one diagonal matrix for each location.
+#' @noRd
 generateW.independent <- function(dim, ...) {
   W <- vector("list", dim)
   idx <- 1 - (dim + 1)
@@ -81,6 +101,21 @@ generateW.independent <- function(dim, ...) {
 }
 
 
+#' Build weights for locations arranged on a line
+#'
+#' @details
+#' **Callers**
+#'
+#' - generateW() when method is line.
+#'
+#' **Contract**
+#'
+#' - Boundary rows use the neighbors that exist at the requested distance.
+#' @param dim Number of locations.
+#' @param maxOrder Largest distance in steps along the line.
+#' @param ... Additional arguments forwarded by generateW().
+#' @return Weight matrices ordered by distance, starting with the identity.
+#' @noRd
 generateW.line <- function(dim, maxOrder, ...) {
   stopifnot(!missing(maxOrder))
   if (maxOrder < 0){
@@ -90,22 +125,47 @@ generateW.line <- function(dim, maxOrder, ...) {
   if (maxOrder == 0){
     return(list(diag(dim)))
   }
-  if (maxOrder > floor(dim / 2))
-  {
-    stop("maxOrder must not be larger than floor(dim/2), as no higher order neighbors exist.")
+  max_available_order <- dim - 1L
+  if (maxOrder > max_available_order) {
+    stop(sprintf("'maxOrder' must not exceed %d for this line.", max_available_order))
   }
 
-  distances <- as.matrix(stats::dist(seq_len(dim)))
+  locations <- seq_len(dim)
+  labels <- as.character(locations)
+  matrix_names <- list(labels, labels)
+  n_locations <- length(locations)
   result <- vector("list", maxOrder + 1)
+  result[[1L]] <- diag(n_locations)
+  dimnames(result[[1L]]) <- matrix_names
 
-  for (l in seq(from = 0, to = maxOrder, by = 1L)) {
-    M <- 1 * (distances == l)
-    result[[l + 1]] <- M / rowSums(M)
+  for (l in seq_len(floor(maxOrder))) {
+    left <- seq_len(n_locations - l)
+    right <- left + l
+    M <- matrix(0, n_locations, n_locations, dimnames = matrix_names)
+    # Each endpoint has one neighbor, or two if the opposite neighbor exists.
+    M[cbind(left, right)] <- 1 / (1 + (left > l))
+    M[cbind(right, left)] <- 1 / (1 + (right <= n_locations - l))
+    result[[l + 1L]] <- M
   }
   result
 }
 
 
+#' Build weights for cyclically arranged locations
+#'
+#' @details
+#' **Callers**
+#'
+#' - generateW() when method is circle.
+#'
+#' **Contract**
+#'
+#' - When both directions reach the same location the row uses a single weight of one.
+#' @param dim Number of locations.
+#' @param maxOrder Largest distance in steps around the circle.
+#' @param ... Additional arguments forwarded by generateW().
+#' @return Weight matrices ordered by cyclic step, starting with the identity.
+#' @noRd
 generateW.circle <- function(dim, maxOrder, ...) {
   stopifnot(!missing(maxOrder))
   if (maxOrder < 0){
@@ -120,18 +180,39 @@ generateW.circle <- function(dim, maxOrder, ...) {
   }
   result <- vector("list", maxOrder + 1)
   result[[1]] <- diag(dim)
+  locations <- seq_len(dim)
 
   for (l in seq(from = 1, to = maxOrder, by = 1L)) {
     M <- matrix(0, dim, dim)
-    for (i in seq_len(dim)) {
-      idx <- ((i + c(-l, l) - 1) %% dim) + 1
-      M[i, idx] <- ifelse(diff(idx) == 0, 1, 0.5)
+    left <- ((locations - l - 1) %% dim) + 1
+    right <- ((locations + l - 1) %% dim) + 1
+    if (identical(left, right)) {
+      M[cbind(locations, left)] <- 1
+    } else {
+      M[cbind(locations, left)] <- 0.5
+      M[cbind(locations, right)] <- 0.5
     }
     result[[l + 1]] <- M
   }
   result
 }
 
+#' Build weights for a rectangular grid of locations
+#'
+#' @details
+#' **Callers**
+#'
+#' - generateW() when method is rectangle.
+#'
+#' **Contract**
+#'
+#' - For each distance, normalize by the number of neighbors available at each location.
+#' @param dim Number of locations.
+#' @param width Number of columns in the grid.
+#' @param maxOrder Number of distinct positive distance levels to include.
+#' @param ... Additional arguments forwarded by generateW().
+#' @return Weight matrices in increasing squared-distance order, starting with the identity.
+#' @noRd
 generateW.rectangle <- function(dim, width, maxOrder, ...) {
   stopifnot(!missing(width), !missing(maxOrder))
   if (maxOrder < 0){
@@ -145,16 +226,44 @@ generateW.rectangle <- function(dim, width, maxOrder, ...) {
   if (dim %% width != 0)
     stop("'dim' must be width * k")
 
-  height <- dim / width
-  
-  coords <- expand.grid(x = seq_len(width), y = seq_len(height))
-  distances <- as.matrix(stats::dist(coords)^2)
-  uni_dist <- sort(unique(as.vector(distances)))
+  nx <- length(seq_len(width))
+  ny <- length(seq_len(dim / width))
+  if (!nx || !ny) {
+    stop("'maxOrder' must not exceed 0 for this rectangular grid.")
+  }
+  shifts <- expand.grid(dx = seq.int(1 - nx, nx - 1), dy = seq_len(ny) - 1)
+  # Keep one direction of each pair. Reverse edges are added when filling the matrix.
+  shifts <- shifts[shifts$dy > 0 | shifts$dx > 0, , drop = FALSE]
+  distances <- shifts$dx^2 + shifts$dy^2
+  orders <- sort(unique(distances))
+  max_available_order <- length(orders)
+  if (maxOrder > max_available_order) {
+    stop(sprintf("'maxOrder' must not exceed %d for this rectangular grid.", max_available_order))
+  }
 
   result <- vector("list", maxOrder + 1)
-  for (l in seq(from = 0, to = maxOrder, by = 1L)) {
-    M <- 1 * (distances == uni_dist[l + 1])
-    result[[l + 1]] <- M / rowSums(M)
+  labels <- as.character(seq_len(nx * ny))
+  matrix_names <- list(labels, labels)
+  result[[1L]] <- diag(nx * ny)
+  dimnames(result[[1L]]) <- matrix_names
+
+  for (l in seq(from = 0, to = maxOrder, by = 1L)[-1L]) {
+    active <- which(distances == orders[l])
+    starts <- lapply(active, function(i) {
+      dx <- shifts$dx[i]
+      dy <- shifts$dy[i]
+      columns <- seq.int(max(1, 1 - dx), min(nx, nx - dx))
+      rows <- seq_len(ny - dy) - 1
+      as.vector(outer(columns, nx * rows, "+"))
+    })
+    offsets <- shifts$dx[active] + nx * shifts$dy[active]
+    from <- unlist(starts, use.names = FALSE)
+    to <- from + rep(offsets, lengths(starts))
+    degree <- tabulate(c(from, to), nbins = nx * ny)
+    M <- matrix(0, nx * ny, nx * ny, dimnames = matrix_names)
+    M[cbind(from, to)] <- 1 / degree[from]
+    M[cbind(to, from)] <- 1 / degree[to]
+    result[[l + 1L]] <- M
   }
   result
 }
@@ -173,7 +282,7 @@ print.generateW <- function(x, ...) {
 
 #' @exportS3Method base::summary
 summary.generateW <- function(object, ...) {
-  densities <- sapply(object, function(m) sum(m != 0) / length(m))
+  densities <- vapply(object, function(m) sum(m != 0) / length(m), numeric(1))
 
   res <- list(
     method = attr(object, "method"),
@@ -192,8 +301,10 @@ print.summary.generateW <- function(x, ...) {
   cat("- Spatial domain:", x$method, "\n")
   cat("- Number of locations:", x$n_locations, "\n")
   cat("- Number of matrices:", x$length, "\n")
-  cat("- Non-zero proportions:\n")
-  print(round(x$densities, 4))
+  if (length(x$densities) > 0L) {
+    cat("- Non-zero proportions:\n")
+    print(round(x$densities, 4))
+  }
   invisible(x)
 }
 
@@ -219,6 +330,8 @@ print.summary.generateW <- function(x, ...) {
 #' plot(W_rect, order = 1, type = "matrix")
 #' plot(W_rect, order = 1, type = "network")
 #'
+#' @importFrom graphics box image points segments text
+#' @importFrom grDevices colorRampPalette
 #' @exportS3Method base::plot
 plot.generateW <- function(x, order = 0, type = c("matrix", "network"), 
                           col = NULL, node_col = "black", edge_col = "gray", ...) {

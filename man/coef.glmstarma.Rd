@@ -35,10 +35,10 @@ coef(fit, asList = TRUE)
 
 mean_model <- list(past_obs = rep(1, 7))
 dispersion_model <- list(past_obs = 1)
-fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"),
+fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary))
+                   covariates_mean = list(population = population_hungary))
 coef(fit2)
 coef(fit2, asList = TRUE)
 }

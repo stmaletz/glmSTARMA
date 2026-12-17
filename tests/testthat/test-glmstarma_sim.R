@@ -1,5 +1,28 @@
 # glmstarma_sim:
 
+test_that("simulation time counts are checked before allocating matrices", {
+    parameters <- list(intercept = 1)
+    model <- list(intercept = "homogeneous")
+    weights <- list(diag(2))
+    simulate_glm <- function(ntime, n_start) {
+        glmstarma.sim(ntime, parameters, model, family = vpoisson(),
+                      wlist = weights, n_start = n_start)
+    }
+    simulate_dglm <- function(ntime, n_start) {
+        dglmstarma.sim(ntime, parameters, parameters, model, model,
+                      family = vquasipoisson(), wlist = weights, n_start = n_start)
+    }
+
+    for (simulate in list(simulate_glm, simulate_dglm)) {
+        expect_error(simulate(c(2, 3), 1L), "ntime")
+        expect_error(simulate(numeric(0), 1L), "ntime")
+        expect_error(simulate(2L, c(1, 2)), "n_start")
+        expect_error(simulate(2L, NULL), "n_start")
+        expect_error(simulate(.Machine$integer.max, 1L), "ntime [+] n_start")
+        expect_equal(dim(simulate(2, 1)$observations), c(2, 2))
+    }
+})
+
 testthat::skip_on_cran()
 test_that("ntime is handled correctly", {
     set.seed(42)
@@ -17,9 +40,9 @@ test_that("ntime is handled correctly", {
     expect_type(result, "list")
     expect_named(
         result,
-        c("observations", "link_values", "model", "parameters")
+        c("observations", "link_values", "model", "parameters", "family")
     )
-    expect_length(result, 4)
+    expect_identical(result$family, fam)
 
     expect_type(result$observations, "double")
     expect_true(is.matrix(result$observations))
@@ -51,7 +74,7 @@ test_that("n_start is handled correctly", {
                        location = TimeConstant(rnorm(100, sd = 0.81)))
     # correct n_obs input
     result <- glmstarma.sim(200, parameter, model_orders, W, covariates, family = fam,
-                            n_start = 100L, control = list(return_burn_in = TRUE))
+                            n_start = 100L, return_burn_in = TRUE)
     expect_type(result$observations, "double")
     expect_true(is.matrix(result$observations))
     expect_equal(dim(result$observations), c(100, 300))
@@ -425,7 +448,9 @@ test_that("errors and warnings are thrown if invalid parameters are provided", {
                       past_obs = matrix(c(0.3, 0.2, 0.1), nrow = 3),
                       past_mean = matrix(c(0.2, 0.2), nrow = 2),
                       covariates = matrix(c(0.75, 0.5), ncol = 2))
-    expect_warning(glmstarma.sim(200, parameter, model_orders, W, covariates, family = fam))
+    expect_warning(glmstarma.sim(200, parameter, model_orders, W, covariates, family = fam,
+                                  n_start = 1L, control = list(init_link = matrix(1, 100, 1))),
+                   "may not ensure stability")
 })
 
 testthat::skip_on_cran()

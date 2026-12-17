@@ -1,17 +1,20 @@
-/* 
+/*
 -----------------------------------------------------------------------------
     File: family_poisson.cpp
-    Purpose: Implementation of Poisson family for different link functions
+    Purpose: Implement Poisson sampling, likelihood and link functions
     Author: Steffen Maletz
-    Last modified: 2026-07-15
+    Last modified: 2026-12-17
 -----------------------------------------------------------------------------
 */
 
 #include "glmstarma.h"
+#include "family_distributions.h"
+#include "soft_links.h"
 
 /*
     Random number generators for Poisson family
 */
+// `expectation` supplies the mean at each location.
 const arma::vec Poisson::random_observation_independent(const arma::vec &expectation) const
 {
   arma::vec observations(expectation.n_elem, arma::fill::zeros);
@@ -22,6 +25,8 @@ const arma::vec Poisson::random_observation_independent(const arma::vec &expecta
   return observations;
 }
 
+// Draw with copula dependence across locations.
+// `expectation` supplies the mean at each location.
 const arma::vec Poisson::random_observation(const arma::vec &expectation) const
 {
   if(use_fast_sampling)
@@ -34,10 +39,14 @@ const arma::vec Poisson::random_observation(const arma::vec &expectation) const
   }
 }
 
+// Draw independently across locations.
+// `expectation` supplies the means. Dispersion is fixed at one.
 const arma::vec Poisson::random_observation_independent(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
   return random_observation_independent(expectation);
 }
+// Draw with copula dependence across locations.
+// `expectation` supplies the means. Dispersion is fixed at one.
 const arma::vec Poisson::random_observation(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
   return random_observation(expectation);
@@ -49,6 +58,7 @@ const arma::vec Poisson::random_observation(const arma::vec &expectation, const 
     Poisson process based generation of (multivariate) Poisson random variables
 */
 
+// `expectation` supplies the mean at each location.
 const arma::vec Poisson::random_observation_slow(const arma::vec &expectation) const
 {
   arma::vec observations(expectation.n_elem, arma::fill::zeros);
@@ -70,6 +80,7 @@ const arma::vec Poisson::random_observation_slow(const arma::vec &expectation) c
     Random number generation using inversion method on copula samples
 */
 
+// `expectation` supplies the mean at each location.
 const arma::vec Poisson::random_observation_fast(const arma::vec &expectation) const
 {
     arma::vec observations(expectation.n_elem, arma::fill::zeros);
@@ -86,7 +97,8 @@ const arma::vec Poisson::random_observation_fast(const arma::vec &expectation) c
 /*
   Log-Likelihood for Poisson family
 */
-const double Poisson::log_likelihood(const double &observation, const double &expectation, const double &dispersion_) const 
+// `observation` is the response and `expectation` is its mean.
+const double Poisson::log_likelihood(const double &observation, const double &expectation, const double &dispersion_, arma::uword) const 
 {
   return R::dpois( observation, expectation, true );
 }
@@ -95,7 +107,8 @@ const double Poisson::log_likelihood(const double &observation, const double &ex
   Deviance and Pearson residuals for Poisson family
 */
 
-const double Poisson::deviance_residual(const double &observation, const double &expectation) const
+// `observation` is the response and `expectation` is its fitted mean.
+const double Poisson::deviance_residual(const double &observation, const double &expectation, arma::uword) const
 {
     if(observation == 0.0)
     {
@@ -105,7 +118,9 @@ const double Poisson::deviance_residual(const double &observation, const double 
     }
 }
 
-const double Poisson::pearson_residual(const double &observation, const double &expectation) const
+// Compute the squared Pearson residual before applying dispersion.
+// `observation` is the response and `expectation` is its fitted mean.
+const double Poisson::pearson_residual(const double &observation, const double &expectation, arma::uword) const
 {
     return std::pow(observation - expectation, 2) / expectation;
 }
@@ -115,14 +130,16 @@ const double Poisson::pearson_residual(const double &observation, const double &
   Additional methods for Poisson family
 */
 
+// Check that all candidate means in `x` are finite and strictly positive.
 const bool Poisson::valid_expectation(const arma::mat &x) const 
 {
   return x.is_finite() && arma::all(arma::vectorise(x) > 0.0);
 }
 
-const arma::mat Poisson::variance_fun(const arma::mat &link_values, const arma::mat &dispersion_) const
+// Evaluate the Poisson variance at `expectations` with unit dispersion.
+const arma::mat Poisson::variance_fun(const arma::mat &expectations, const arma::mat &dispersion_) const
 {
-  return this->inverse_link(link_values);
+  return expectations;
 }
 
 
@@ -144,47 +161,42 @@ const arma::mat Poisson::variance_fun(const arma::mat &link_values, const arma::
 
 class LinearPoisson : public Poisson {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the Poisson family with an identity link.
+    // `fast_sampling` selects quantile inversion for copula draws.
+    // `copula_obj` optionally supplies dependence across locations.
     LinearPoisson(const bool &fast_sampling, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Poisson(fast_sampling, true, true, copula_obj, "identity"){};
-    LinearPoisson(const bool &fast_sampling) : Poisson(fast_sampling, true, true, "identity"){};
+    // Destroy the LinearPoisson object.
     ~LinearPoisson() = default;
 };
 
-const double LinearPoisson::inverse_link(const double x) const
+// Map link value `x` to a mean with the identity inverse link.
+const double LinearPoisson::inverse_link(const double x, arma::uword) const
 {
   return x;
 }
 
-const double LinearPoisson::link(const double x) const
+// Map mean `x` to the link scale with the identity link.
+const double LinearPoisson::link(const double x, arma::uword) const
 {
   return x;
 }
 
-const double LinearPoisson::derivative_inverse_link(const double x) const
+// Evaluate the identity inverse-link slope at link value `x`.
+const double LinearPoisson::derivative_inverse_link(const double x, arma::uword) const
 {
   return 1.0;
 }
 
 
-const double LinearPoisson::observation_trafo(const double x) const
+// Use observed value `x` directly in autoregression.
+const double LinearPoisson::observation_trafo(const double x, arma::uword) const
 {
   return x;
-}
-
-const double LinearPoisson::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double LinearPoisson::derivative_link_trafo(const double x) const
-{
-  return 1.0;
 }
 
 
@@ -199,50 +211,44 @@ const double LinearPoisson::derivative_link_trafo(const double x) const
 class LogPoisson : public Poisson {
   protected:
     const double added_constant;
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the Poisson family with a log link.
+    // `constant` offsets observations before taking logs.
+    // `fast_sampling` selects quantile inversion for copula draws.
+    // `copula_obj` optionally supplies dependence across locations.
     LogPoisson(const bool &fast_sampling, double constant, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Poisson(fast_sampling, true, false, copula_obj, "log"), added_constant(constant){};
-    LogPoisson(const bool &fast_sampling, double constant) : Poisson(fast_sampling, true, false, "log"), added_constant(constant){};
+    // Destroy the LogPoisson object.
     ~LogPoisson() = default;
 };
 
-const double LogPoisson::inverse_link(const double x) const
+// Map link value `x` to a mean with the log inverse link.
+const double LogPoisson::inverse_link(const double x, arma::uword) const
 {
   return exp(x);
 }
 
-const double LogPoisson::link(const double x) const
+// Map mean `x` to the link scale with the log link.
+const double LogPoisson::link(const double x, arma::uword) const
 {
   return std::log(x);
 }
 
-const double LogPoisson::derivative_inverse_link(const double x) const
+// Evaluate the log inverse-link slope at link value `x`.
+const double LogPoisson::derivative_inverse_link(const double x, arma::uword) const
 {
   return exp(x);
 }
 
 
-const double LogPoisson::observation_trafo(const double x) const
+// Take the log of observed value `x` plus the configured offset for autoregression.
+const double LogPoisson::observation_trafo(const double x, arma::uword) const
 {
   return log(x + added_constant);
 }
-
-const double LogPoisson::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double LogPoisson::derivative_link_trafo(const double x) const
-{
-  return 1.0;
-}
-
-
 
 
 /*
@@ -254,48 +260,43 @@ const double LogPoisson::derivative_link_trafo(const double x) const
 
 class SqrtPoisson : public Poisson {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the Poisson family with a square-root link.
+    // `fast_sampling` selects quantile inversion for copula draws.
+    // `copula_obj` optionally supplies dependence across locations.
     SqrtPoisson(const bool &fast_sampling, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Poisson(fast_sampling, true, true, copula_obj, "sqrt"){};
-    SqrtPoisson(const bool &fast_sampling) : Poisson(fast_sampling, true, true, "sqrt"){};
+    // Destroy the SqrtPoisson object.
     ~SqrtPoisson() = default;
 };
 
 
-const double SqrtPoisson::inverse_link(const double x) const
+// Map link value `x` to a mean with the square-root inverse link.
+const double SqrtPoisson::inverse_link(const double x, arma::uword) const
 {
   return pow(x, 2);
 }
 
-const double SqrtPoisson::link(const double x) const
+// Map mean `x` to the link scale with the square-root link.
+const double SqrtPoisson::link(const double x, arma::uword) const
 {
   return std::sqrt(x);
 }
 
-const double SqrtPoisson::derivative_inverse_link(const double x) const
+// Evaluate the square-root inverse-link slope at link value `x`.
+const double SqrtPoisson::derivative_inverse_link(const double x, arma::uword) const
 {
   return 2 * x;
 }
 
-const double SqrtPoisson::observation_trafo(const double x) const
+// Use the square root of observed count `x` for autoregression.
+const double SqrtPoisson::observation_trafo(const double x, arma::uword) const
 {
   // return std::sqrt(x + 3.0 / 8.0) * 2.0;
   return std::sqrt(x);
-}
-
-const double SqrtPoisson::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double SqrtPoisson::derivative_link_trafo(const double x) const
-{
-  return 1.0;
 }
 
 
@@ -309,51 +310,59 @@ const double SqrtPoisson::derivative_link_trafo(const double x) const
 class SoftPlusPoisson : public Poisson {
   protected:
     const double tuning_param;
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
+    virtual const double link_trafo(const double x, arma::uword) const;
+    virtual const double derivative_link_trafo(const double x, arma::uword) const;
   public:
+    // Configure the Poisson family with a softplus link.
+    // `constant` controls link smoothing.
+    // `fast_sampling` selects quantile inversion for copula draws.
+    // `copula_obj` optionally supplies dependence across locations.
     SoftPlusPoisson(const bool &fast_sampling, double constant, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Poisson(fast_sampling, false, false, copula_obj, "softplus"), tuning_param(constant){};
-    SoftPlusPoisson(const bool &fast_sampling, double constant) : Poisson(fast_sampling, false, false, "softplus"), tuning_param(constant){};
+    // Destroy the SoftPlusPoisson object.
     ~SoftPlusPoisson() = default;
 };
 
 
 
-const double SoftPlusPoisson::inverse_link(const double x) const
+// Map link value `x` to a mean with the softplus inverse link.
+const double SoftPlusPoisson::inverse_link(const double x, arma::uword) const
 {
-  return tuning_param * std::log(1.0 + exp(x / tuning_param));
+  return soft_links::softplus_mean(x, tuning_param);
 }
 
-const double SoftPlusPoisson::link(const double x) const
+// Map mean `x` to the link scale with the softplus link.
+const double SoftPlusPoisson::link(const double x, arma::uword) const
 {
-  return tuning_param * std::log(exp(x / tuning_param) - 1.0);
+  return soft_links::softplus_link(x, tuning_param);
 }
 
-const double SoftPlusPoisson::derivative_inverse_link(const double x) const
+// Evaluate the softplus inverse-link slope at link value `x`.
+const double SoftPlusPoisson::derivative_inverse_link(const double x, arma::uword) const
 {
-  double val = exp(x / tuning_param);
-  return val / (1.0 + val);
+  return soft_links::logistic(x / tuning_param);
 }
 
 
-const double SoftPlusPoisson::observation_trafo(const double x) const
+// Use observed value `x` directly in autoregression.
+const double SoftPlusPoisson::observation_trafo(const double x, arma::uword) const
 {
   return x;
 }
 
-const double SoftPlusPoisson::link_trafo(const double x) const
+// Apply softplus to past link value `x` for feedback.
+const double SoftPlusPoisson::link_trafo(const double x, arma::uword) const
 {
-  return tuning_param * std::log(1.0 + exp(x / tuning_param));
+  return soft_links::softplus_mean(x, tuning_param);
 }
 
-const double SoftPlusPoisson::derivative_link_trafo(const double x) const
+// Evaluate the feedback transformation slope at link value `x`.
+const double SoftPlusPoisson::derivative_link_trafo(const double x, arma::uword) const
 {
-  double val = exp(x / tuning_param);
-  return val / (1.0 + val);
+  return soft_links::logistic(x / tuning_param);
 }
 
 
@@ -361,11 +370,15 @@ const double SoftPlusPoisson::derivative_link_trafo(const double x) const
   Factory methods for Poisson family
 */
 
-Poisson* Poisson::create(const Rcpp::List &family, Rcpp::S4& copula_obj)
+// `family` supplies the R family settings, and `copula_obj` supplies spatial dependence.
+Poisson* Poisson::create(const Rcpp::List &family, const Rcpp::Nullable<Rcpp::S4> &copula_obj)
 {
     std::string link = Rcpp::as<std::string>(family["link"]);
-    Rcpp::LogicalVector fast_sample = family["fast_sampling"];
-    bool fast_sampling = is_true ( all(fast_sample) );
+    bool fast_sampling = true;
+    if (copula_obj.isNotNull()) {
+        const Rcpp::LogicalVector fast_sample = family["fast_sampling"];
+        fast_sampling = is_true(all(fast_sample));
+    }
     if(link == "log")
     {
       double constant = 1.0;
@@ -398,41 +411,4 @@ Poisson* Poisson::create(const Rcpp::List &family, Rcpp::S4& copula_obj)
     {
       throw std::invalid_argument("The desired link is currently not yet implemented.");
     }
-}
-Poisson* Poisson::create(const Rcpp::List &family)
-{
-  
-  std::string link = Rcpp::as<std::string>(family["link"]);
-  if(link == "log")
-  {
-    double constant = 1.0;
-    if(family.containsElementNamed("const"))
-    {
-      Rcpp::NumericVector temp_const = family["const"];
-      constant = temp_const[0];
-    }
-    return new LogPoisson(true, constant);
-  } 
-  else if(link == "identity") 
-  {
-    return new LinearPoisson(true);
-  } 
-  else if(link == "sqrt") 
-  {
-    return new SqrtPoisson(true);
-  } 
-  else if(link == "softplus") 
-  {
-    double constant = 1.0;
-    if(family.containsElementNamed("const"))
-    {
-      Rcpp::NumericVector temp_const = family["const"];
-      constant = temp_const[0];
-    }
-    return new SoftPlusPoisson(true, constant);
-  } 
-  else
-  {
-    throw std::invalid_argument("The desired link is currently not yet implemented.");
-  }
 }

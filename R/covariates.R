@@ -1,8 +1,8 @@
 # -----------------------------------------------------------------------------
 # File: covariates.R
-# Purpose: Implement covariate functions for glmSTARMA models
+# Purpose: Construct covariates that are constant across time or locations
 # Author: Steffen Maletz
-# Last modified: 2025-11-12
+# Last modified: 2026-12-17
 # -----------------------------------------------------------------------------
 
 #' @rdname TimeConstant

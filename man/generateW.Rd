@@ -32,8 +32,8 @@ This function generates row-normalized spatial weight matrices for different typ
 \details{
 The function generates spatial weight matrices for different types of neighborhood structures. The options are:
 \itemize{
-\item "rectangle" - A regular rectangular grid (2 dimensional) with \code{width} columns and \code{dim / width} rows. The spatial order is defined by the Euclidean distances between locations.
-\item "line" - Locations are placed on a line (1 dimensional). The spatial order is defined by the Euclidean distances between locations.
+\item "rectangle" - A regular rectangular grid (2 dimensional) with \code{width} columns and \code{dim / width} rows. The spatial order is defined by the Euclidean distances between locations. Rows for locations with no neighbors at a given order contain zeros. The maximum order equals the number of distinct positive distances in the grid.
+\item "line" - Locations are placed on a line (1 dimensional). The spatial order is the distance between locations, up to \code{dim - 1}. Rows for locations with no neighbors at a given order contain zeros.
 \item "circle" - Locations are placed on a circle. The spatial order is defined by the Euclidean distances between locations. In contrast to the "line" neighborhood, there are no boundary locations.
 \item "full" - Generates a list with \code{dim^2} matrices. Allows simulation/fitting of a full time series model without any restrictions in dependencies between the locations. Not recommended if \code{dim} is large.
 \item "independent" - Generates a list with \code{dim} matrices. Each matrix is a spatial weight matrix with a single 1 in the diagonal. Allows simultaneously simulation/fitting of \code{dim} univariate time series models without spatial dependencies.

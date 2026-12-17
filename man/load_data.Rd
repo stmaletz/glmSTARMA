@@ -27,6 +27,7 @@ Download and return datasets from the glmSTARMA GitHub repository
 This function downloads example datasets from the glmSTARMA GitHub repository and caches them in a directory specified by the user.
 The default directory is a user-specific data directory of the \code{glmSTARMA} package.
 If the dataset has already been downloaded to the specified directory, it is loaded from the local cache unless \code{refresh = TRUE} is specified.
+A failed refresh reports an error and preserves the previously cached file.
 }
 \examples{
 \donttest{

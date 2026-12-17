@@ -1,8 +1,8 @@
 # -----------------------------------------------------------------------------
 # File: print_summary_glmstarma.R
-# Purpose: Implement print functions for summary objects of glmSTARMA models
+# Purpose: Print coefficient tables and diagnostics from model summaries
 # Author: Steffen Maletz
-# Last modified: 2025-11-14
+# Last modified: 2026-12-17
 # -----------------------------------------------------------------------------
 
 #' @exportS3Method base::print

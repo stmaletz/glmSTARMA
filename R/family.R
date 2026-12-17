@@ -1,10 +1,9 @@
 # -----------------------------------------------------------------------------
 # File: family.R
-# Purpose: Implements family functions for glmSTARMA models
+# Purpose: Construct the response families and links used by glmSTARMA models
 # Author: Steffen Maletz
-# Last modified: 2026-08-11
+# Last modified: 2026-12-17
 # -----------------------------------------------------------------------------
-
 
 #' @title Families for Spatio-Temporal GLMs
 #' @name stfamily
@@ -21,9 +20,11 @@
 #' @param dispersion Optional dispersion parameter(s). Can be either a numerical scalar describing a global, 
 #' time-invariant dispersion parameter, a vector with (temporal) constant dispersion parameters for each location, 
 #' or a matrix with dispersion parameters for each location and time. (Rows are locations, columns are time points)
+#' A one-column matrix gives time-invariant dispersion by location. When fitting, a time-varying matrix can cover the full time series or the time points after the initial lags.
+#' GLM simulation and sampled forecasts require time-invariant dispersion.
 #' If \code{NULL}, dispersion will be estimated as a scalar where applicable. 
 #' @param const Optional numeric constant used in some link functions.
-#' @param size Number of trials for binomial-type families.
+#' @param size Number of trials for binomial-type families. Supply one positive integer for all locations or one per location, within the R integer range.
 #' @param copula Optional copula family to model dependence between responses. Has no effect on parameter estimation, but only on situations in which data is generated with this family.
 #' @param copula_param Parameter for the copula. (Numeric scalar of length 1)
 #' @param sampling_method Sampling algorithm for Poisson and quasi-Poisson.
@@ -68,8 +69,11 @@
 #' \code{sampling_method = "inversion"} results in the inversion method using \code{qpois} and \code{sampling_method = "poisson_process"} implements the Poisson process method described in Fokianos et al. (2020).
 #' For a quasi-Poisson model, four different sampling methods are implemented: \code{sampling_method = "build_up"}, \code{sampling_method = "chop_down"}, \code{sampling_method = "branching"} and \code{sampling_method = "negbin"}.
 #' The first three methods generate data from a generalized Poisson distribution, see Consul and Jain (1973) and are described in Demirtas (2017). The \code{sampling_method = "negbin"} uses the Inversion method on properly parameterized negative binomial distribution to generate the data.
-#' If the "branching" or "negbin" method is used, only overdispersion can be generated. Dispersion values resulting in underdispersion will be set to 1, i.e. a standard Poisson case.
+#' The `build_up` and `chop_down` methods normalize the probability mass over the finite support for underdispersed data and use the Poisson quantile at dispersion 1. They report an error if a generalized Poisson quantile cannot be resolved at numerical precision or within the search through count 1,000,000.
+#' The `branching` method uses an independent Poisson branching process at each location. It requires dispersion of at least 1 and cannot be combined with a copula. At dispersion 1 the first generation is the entire draw.
+#' The `negbin` method uses the Poisson distribution when dispersion is less than 1.
 #' For Quasi-Binomial models, in case of overdispersion, the data is generated from a sequence of positive correlated Bernoulli trials, see Ahn and Chen (1995) for a discussion. In case of underdispersion, data is generated using a normal approximation.
+#' Quasi-binomial sampling with one trial requires dispersion 1 and uses a Bernoulli draw. With multiple trials, dispersion must be positive and at most the number of trials.
 #' In case of the inverse Gaussian distribution, data is generated using the Michael-Schucany-Haas method, see Michael et al. (1976).
 #'
 #' Note that for the negative binomial family, the dispersion parameter corresponds to the shape parameter of the negative binomial distribution.
@@ -143,12 +147,19 @@ vquasipoisson <- function(link = c("log", "identity", "sqrt", "softplus"), dispe
             "const must not be infinite" = (fam$link %in% c("identity", "sqrt")) || (!is.infinite(const)),
             "copula_param must be a numeric scalar" = is.null(copula_param) || (is.numeric(copula_param) && length(copula_param) == 1),
             "copula_param must be positive" = is.null(copula_param) || copula_param > 0,
-            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param),
-            "dispersion must be positive" = is.null(dispersion) || (is.numeric(dispersion) && all(dispersion > 0)),
-            "dispersion must not contain infinite values" = is.null(dispersion) || !any(is.infinite(dispersion)))
+            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param))
+  check_dispersion_values(dispersion)
   fam$distribution <- "quasipoisson"
   fam$non_negative_parameters <- FALSE
   fam$sampling_method <- match.arg(sampling_method)
+  if (fam$sampling_method == "branching") {
+    if (!is.null(copula)) {
+      stop("The 'branching' sampling method cannot be combined with a copula.", call. = FALSE)
+    }
+    if (!is.null(dispersion) && any(dispersion < 1)) {
+      stop("The 'branching' sampling method requires finite dispersion of at least 1.", call. = FALSE)
+    }
+  }
   if(fam$link %in% c("identity", "sqrt")){
     fam$non_negative_parameters <- TRUE
   }
@@ -166,13 +177,13 @@ vquasipoisson <- function(link = c("log", "identity", "sqrt", "softplus"), dispe
   } else {
     fam$dispersion <- dispersion
     fam$estimate_dispersion <- FALSE
-    if(any(fam$dispersion < 1) && fam$sampling_method %in% c("branching", "negbin")){
-      warning("The 'branching' and 'negbin' sampling methods can only generate overdispersed data. In the (theoretical) case of underdispersion a Poisson distribution is used instead (dispersion = 1).")
+    if(any(fam$dispersion < 1) && fam$sampling_method == "negbin"){
+      warning("The 'negbin' sampling method uses a Poisson distribution for underdispersion (dispersion = 1).")
     }
   }
 
   fam$variance <- function(mu, dispersion, ignore_dispersion = FALSE){
-    mu * ifelse(ignore_dispersion, 1, dispersion)
+    if (ignore_dispersion) mu else mu * dispersion
   }
   fam$dev.resids <- function (y, mu, dispersion, ignore_dispersion = FALSE) 
   {
@@ -198,9 +209,8 @@ vnegative.binomial <- function(link = c("log", "identity", "sqrt", "softplus"), 
             "const must not be infinite" = (fam$link %in% c("identity", "sqrt")) || (!is.infinite(const)),
             "copula_param must be a numeric scalar" = is.null(copula_param) || (is.numeric(copula_param) && length(copula_param) == 1),
             "copula_param must be positive" = is.null(copula_param) || copula_param > 0,
-            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param),
-            "dispersion must be non-negative" = is.null(dispersion) || (is.numeric(dispersion) && all(dispersion >= 0)),
-            "dispersion must not contain infinite values" = is.null(dispersion) || !any(is.infinite(dispersion)))
+            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param))
+  check_dispersion_values(dispersion, allow_zero = TRUE)
   fam$distribution <- "negative_binomial"
   if(is.null(dispersion)){
     fam$dispersion <- 0
@@ -223,8 +233,10 @@ vnegative.binomial <- function(link = c("log", "identity", "sqrt", "softplus"), 
   }
   fam$dev.resids <- function (y, mu, dispersion, ignore_dispersion = FALSE) 
   {
-    theta <- dispersion * 0^(ignore_dispersion)
-    2 * (y * log(pmax(1, y)/mu) - (y + theta) * log((y + theta)/(mu + theta)))
+    # dnbinom() evaluates size = Inf as the Poisson limit.
+    size <- if (ignore_dispersion) Inf else 1 / dispersion
+    2 * (stats::dnbinom(y, size = size, mu = y, log = TRUE) -
+         stats::dnbinom(y, size = size, mu = mu, log = TRUE))
   }
   class(fam) <- "stfamily"
   return(fam)
@@ -239,9 +251,8 @@ vbinomial <- function(link = c("softclipping", "identity", "logit", "probit"), s
             "const must not be infinite" = (fam$link != "softclipping") || (!is.infinite(const)),
             "copula_param must be a numeric scalar" = is.null(copula_param) || (is.numeric(copula_param) && length(copula_param) == 1),
             "copula_param must be positive" = is.null(copula_param) || copula_param > 0,
-            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param),
-            "size must be a positive integer" = (is.numeric(size) && is.vector(size) && all(size > 0) && all(size == floor(size))),
-            "size must not contain infinite values" = is.null(size) || !any(is.infinite(size)))
+            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param))
+  check_binomial_size(size)
   
   fam$distribution <- "binomial"
   fam$non_negative_parameters <- FALSE
@@ -285,11 +296,9 @@ vquasibinomial <- function(link = c("softclipping", "identity", "logit", "probit
             "const must not be infinite" = (fam$link != "softclipping") || (!is.infinite(const)),
             "copula_param must be a numeric scalar" = is.null(copula_param) || (is.numeric(copula_param) && length(copula_param) == 1),
             "copula_param must be positive" = is.null(copula_param) || copula_param > 0,
-            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param),
-            "size must be a positive integer" = (is.numeric(size) && is.vector(size) && all(size > 0) && all(size == floor(size))),
-            "size must not contain infinite values" = (is.null(size) || !any(is.infinite(size))),
-            "dispersion must be positive" = is.null(dispersion) || (is.numeric(dispersion) && all(dispersion > 0)),
-            "dispersion must not contain infinite values" = is.null(dispersion) || !any(is.infinite(dispersion)))
+            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param))
+  check_binomial_size(size)
+  check_dispersion_values(dispersion)
 
   fam$distribution <- "quasibinomial"
   if(is.null(dispersion)){
@@ -298,10 +307,8 @@ vquasibinomial <- function(link = c("softclipping", "identity", "logit", "probit
   } else {
     fam$dispersion <- dispersion
     fam$estimate_dispersion <- FALSE
-    if(is.matrix(dispersion)){
-      stopifnot("dispersion must have the same number of rows as the length of size" = (length(size) == 1) || nrow(dispersion) == length(size))
-    } else if(is.vector(dispersion)){
-      stopifnot("dispersion must have the same length as size" = (length(size) == 1) || length(dispersion) == length(size))
+    if (length(size) > 1L) {
+      check_dispersion_dimensions(dispersion, length(size))
     }
     if(any(dispersion > size)) {
         warning("The dispersion parameter for quasibinomial models should not exceed the number of trials (size).")
@@ -346,9 +353,8 @@ vgamma <- function(link = c("inverse", "log", "identity"), dispersion = NULL, co
             "const must not be infinite" =  (!is.infinite(const)),
             "copula_param must be a numeric scalar" = is.null(copula_param) || (is.numeric(copula_param) && length(copula_param) == 1),
             "copula_param must be positive" = is.null(copula_param) || copula_param > 0,
-            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param),
-            "dispersion must be positive" = is.null(dispersion) || (is.numeric(dispersion) && all(dispersion > 0)),
-            "dispersion must not contain infinite values" = is.null(dispersion) || !any(is.infinite(dispersion)))
+            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param))
+  check_dispersion_values(dispersion)
   fam <- list()
   fam$link <- match.arg(link)
   fam$distribution <- "gamma"
@@ -390,9 +396,8 @@ vgamma <- function(link = c("inverse", "log", "identity"), dispersion = NULL, co
 vinverse.gaussian <- function(link = c("1/mu^2", "inverse", "identity", "log"), dispersion = NULL, copula = NULL, copula_param = NULL){
   stopifnot("copula_param must be a numeric scalar" = is.null(copula_param) || (is.numeric(copula_param) && length(copula_param) == 1),
             "copula_param must be positive" = is.null(copula_param) || copula_param > 0,
-            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param),
-            "dispersion must be positive" = is.null(dispersion) || (is.numeric(dispersion) && all(dispersion > 0)),
-            "dispersion must not contain infinite values" = is.null(dispersion) || !any(is.infinite(dispersion)))
+            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param))
+  check_dispersion_values(dispersion)
   fam <- list()
   fam$link <- match.arg(link)
   fam$distribution <- "inverse_gaussian"
@@ -435,12 +440,11 @@ vinverse.gaussian <- function(link = c("1/mu^2", "inverse", "identity", "log"), 
 vnormal <- function(link = c("identity", "log", "inverse"), dispersion = NULL, copula = NULL, copula_param = NULL){
   stopifnot("copula_param must be a numeric scalar" = is.null(copula_param) || (is.numeric(copula_param) && length(copula_param) == 1),
             "copula_param must be positive" = is.null(copula_param) || copula_param > 0,
-            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param),
-            "dispersion must be positive" = is.null(dispersion) || (is.numeric(dispersion) && all(dispersion > 0)),
-            "dispersion must not contain infinite values" = is.null(dispersion) || !any(is.infinite(dispersion)))
+            "copula_param must be specified when copula is specified" = is.null(copula) || !is.null(copula_param))
+  check_dispersion_values(dispersion)
   fam <- list()
   fam$link <- match.arg(link)
-  fam$distribution <- "Gaussian"
+  fam$distribution <- "gaussian"
   fam$non_negative_parameters <- FALSE
   if(is.null(dispersion)){
     fam$dispersion <- 1.0

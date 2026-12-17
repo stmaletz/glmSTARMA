@@ -76,9 +76,9 @@ fit <- glmstarma(rota, list(past_obs = rep(2, 4)), wlist = W_germany,
 
 mean_model <- list(past_obs = rep(2, 4))
 dispersion_model <- list(past_obs = 2)
-fit2 <- dglmstarma(rota, mean_model, dispersion_model, mean_covariates = covariates,
-                   dispersion_covariates = covariates,
-                   mean_family = vquasipoisson("log"), 
+fit2 <- dglmstarma(rota, mean_model, dispersion_model, covariates_mean = covariates,
+                   covariates_dispersion = covariates,
+                   family = vquasipoisson("log"),
                     dispersion_link = "log", W_germany)
 }  
 }

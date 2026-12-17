@@ -91,9 +91,11 @@ Options depend on the distribution (see Details).}
 \item{dispersion}{Optional dispersion parameter(s). Can be either a numerical scalar describing a global,
 time-invariant dispersion parameter, a vector with (temporal) constant dispersion parameters for each location,
 or a matrix with dispersion parameters for each location and time. (Rows are locations, columns are time points)
+A one-column matrix gives time-invariant dispersion by location. When fitting, a time-varying matrix can cover the full time series or the time points after the initial lags.
+GLM simulation and sampled forecasts require time-invariant dispersion.
 If \code{NULL}, dispersion will be estimated as a scalar where applicable.}
 
-\item{size}{Number of trials for binomial-type families.}
+\item{size}{Number of trials for binomial-type families. Supply one positive integer for all locations or one per location, within the R integer range.}
 }
 \value{
 An object of class \code{"stfamily"} containing elements
@@ -145,8 +147,11 @@ For the Poisson distribution, two different sampling methods are implemented:
 \code{sampling_method = "inversion"} results in the inversion method using \code{qpois} and \code{sampling_method = "poisson_process"} implements the Poisson process method described in Fokianos et al. (2020).
 For a quasi-Poisson model, four different sampling methods are implemented: \code{sampling_method = "build_up"}, \code{sampling_method = "chop_down"}, \code{sampling_method = "branching"} and \code{sampling_method = "negbin"}.
 The first three methods generate data from a generalized Poisson distribution, see Consul and Jain (1973) and are described in Demirtas (2017). The \code{sampling_method = "negbin"} uses the Inversion method on properly parameterized negative binomial distribution to generate the data.
-If the "branching" or "negbin" method is used, only overdispersion can be generated. Dispersion values resulting in underdispersion will be set to 1, i.e. a standard Poisson case.
+The \code{build_up} and \code{chop_down} methods normalize the probability mass over the finite support for underdispersed data and use the Poisson quantile at dispersion 1. They report an error if a generalized Poisson quantile cannot be resolved at numerical precision or within the search through count 1,000,000.
+The \code{branching} method uses an independent Poisson branching process at each location. It requires dispersion of at least 1 and cannot be combined with a copula. At dispersion 1 the first generation is the entire draw.
+The \code{negbin} method uses the Poisson distribution when dispersion is less than 1.
 For Quasi-Binomial models, in case of overdispersion, the data is generated from a sequence of positive correlated Bernoulli trials, see Ahn and Chen (1995) for a discussion. In case of underdispersion, data is generated using a normal approximation.
+Quasi-binomial sampling with one trial requires dispersion 1 and uses a Bernoulli draw. With multiple trials, dispersion must be positive and at most the number of trials.
 In case of the inverse Gaussian distribution, data is generated using the Michael-Schucany-Haas method, see Michael et al. (1976).
 
 Note that for the negative binomial family, the dispersion parameter corresponds to the shape parameter of the negative binomial distribution.

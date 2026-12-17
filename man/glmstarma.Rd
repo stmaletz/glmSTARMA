@@ -12,7 +12,8 @@ glmstarma(
   covariates = NULL,
   wlist_past_mean = NULL,
   wlist_covariates = NULL,
-  control = list()
+  ...,
+  control = list(...)
 )
 }
 \arguments{
@@ -22,8 +23,8 @@ glmstarma(
 \itemize{
 \item \code{intercept} : (Optional) character
 \itemize{
-\item \code{'homogenous'} (default) for a homogenous model, i.e. the same intercept for all components
-\item \code{'inhomogenous'} for inhomogenous models, i.e. fitting an individual intercept for each component
+\item \code{'homogeneous'} (default) for a homogeneous model, i.e. the same intercept for all components
+\item \code{'inhomogeneous'} for inhomogeneous models, i.e. fitting an individual intercept for each component
 }
 \item \code{past_obs} :
 \itemize{
@@ -45,7 +46,7 @@ glmstarma(
 }
 \item \code{covariates} : (Optional)
 \itemize{
-\item spatial orders for the covariate processes passed in the argument \code{covariates}. The values can be passed as in \code{past_obs} and \code{past_means}, where the \eqn{j}-th entry or column represents the \eqn{j}-th covariate.
+\item spatial orders for the covariates supplied in \code{covariates}. Use the same format as for \code{past_obs} or \code{past_mean}, with one entry or column per covariate.
 \item Default is spatial order 0 for all covariates, which corresponds to the first matrix in argument \code{wlist_covariates}.
 }
 }}
@@ -60,7 +61,10 @@ glmstarma(
 
 \item{wlist_covariates}{(Optional) List of matrices, which describes spatial dependencies for the covariates. If this is \code{NULL}, the matrices from \code{wlist} are used.}
 
-\item{control}{A list of parameters for controlling the fitting process. This list is passed to \code{\link{glmstarma.control}}.}
+\item{...}{Named fitting options passed to \code{\link{glmstarma.control}}.}
+
+\item{control}{A list of fitting options passed to \code{\link{glmstarma.control}}.
+Each option can be supplied only once across \code{...} and \code{control}.}
 }
 \value{
 The function returns an object of class \code{glmstarma}, which contains beside the (maybe revised) input to the function:
@@ -104,8 +108,8 @@ The multivariate distribution of \eqn{Y_t \mid \mathcal{F}_{t-1}} is not necessa
 The linear process has the following structure:
 \deqn{\mathbf{\psi}_t = \mathbf{\delta} + \sum_{i = 1}^{q} \sum_{\ell = 0}^{a_i} \alpha_{i, \ell} W_{\alpha}^{(\ell)} h(\mathbf{\psi}_{t - i}) + \sum_{j = 1}^{r} \sum_{\ell = 0}^{b_j} \beta_{j, \ell} W_{\beta}^{(\ell)} \tilde{h}(\mathbf{Y}_{t - j}) + \sum_{k = 1}^{m} \sum_{\ell = 0}^{c_k} \gamma_{k, \ell} W_{\gamma}^{(\ell)} \mathbf{X}_{k, t},}
 where the matrices \eqn{W_{\alpha}^{(\ell)}}, \eqn{W_{\beta}^{(\ell)}}, and \eqn{W_{\gamma}^{(\ell)}} are taken from the lists \code{wlist_past_mean}, \code{wlist}, and \code{wlist_covariates}, respectively, and \eqn{\ell} denotes the spatial order.
-If \eqn{\delta = \delta_0 \mathbf{1}} with a scalar \eqn{\delta_0}, the model is called homogenous with respect to the intercept; otherwise, it is inhomogenous.
-Spatial orders, intercept structure and deviating time lags are specified in the argument \code{model}. If \code{past_mean} is specified, it is also required that \code{past_mean} is specified for identifiability.
+If \eqn{\delta = \delta_0 \mathbf{1}} with a scalar \eqn{\delta_0}, the model is called homogeneous with respect to the intercept; otherwise, it is inhomogeneous.
+Spatial orders, intercept structure and deviating time lags are specified in the argument \code{model}. A model with active \code{past_mean} terms also requires active \code{past_obs} terms for identifiability.
 
 The functions \eqn{h} and \eqn{\tilde{h}} are set internally with the \code{family} argument. In nearly all cases, \eqn{h} corresponds to the identity function, i.e. \eqn{h(\mathbf{\psi}_{t - i}) = \mathbf{\psi}_{t - i}}, and \eqn{\tilde{h}} is similar to the link-function.
 Using count data as an example, for \code{family = vpoisson("identity")} and \code{family = vpoisson("log")} result in the linear and log-linear Poisson STARMA models from Maletz et al. (2024), where \code{vpoisson("softplus")} results in the approximately linear model by Jahn et al. (2023).

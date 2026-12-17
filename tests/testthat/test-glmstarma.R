@@ -1,8 +1,143 @@
 # glmstarma:
 
+test_that("models without feedback return the fitted means", {
+    observations <- matrix(c(2, 5, 4, 1, 3, 6, 5, 2, 3, 4,
+                             3, 5, 7, 4, 2, 3, 4, 8, 4, 2), nrow = 2)
+    weights <- list(diag(nrow(observations)))
+
+    fit <- glmstarma(observations, wlist = weights, family = vpoisson())
+    expected <- matrix(mean(observations), nrow(observations), ncol(observations))
+    expect_equal(fitted(fit), expected, tolerance = 1e-6)
+
+    ar_fit <- glmstarma(observations, model = list(past_obs = 0),
+                      wlist = weights, family = vpoisson())
+    ar_link <- matrix(ar_fit$design_matrix %*% coef(ar_fit), nrow(observations))
+    expect_equal(ar_fit$link_values[, -1, drop = FALSE], ar_link)
+    expect_equal(fitted(ar_fit), exp(ar_link))
+
+    double_fit <- dglmstarma(observations, wlist = weights, family = vquasipoisson(),
+                            control = list(max_fits = 1, print_progress = FALSE))
+    mean_link <- matrix(double_fit$mean$design_matrix %*% double_fit$mean$coefficients,
+                        nrow(observations))
+    expect_equal(fitted(double_fit), exp(mean_link))
+})
+
+test_that("inhomogeneous intercept columns follow the feedback columns", {
+    observations <- matrix(c(2, 5, 4, 1, 3, 6, 5, 2, 3, 4,
+                             3, 5, 7, 4, 2, 3, 4, 8, 4, 2), nrow = 2)
+    model <- list(intercept = "inhomogeneous", past_obs = 0, past_mean = 0)
+    initial <- list(intercept = c(1, 1), past_obs = matrix(0.2), past_mean = matrix(0.3))
+    fit <- glmstarma(observations, model = model, wlist = list(diag(2)), family = vpoisson(),
+                    control = list(parameter_init = initial, maxit = 1L))
+
+    expected <- kronecker(matrix(1, nrow = ncol(observations) - 1L), diag(2))
+    expect_equal(fit$design_matrix[, 2:3, drop = FALSE], expected)
+})
+
+test_that("feedback derivatives agree with finite differences", {
+    observations <- c(2, 5, 1, 3, 6, 2, 4, 3)
+    model <- list(past_obs = 0, past_mean = 0)
+    initial <- list(intercept = 1, past_obs = matrix(0.2), past_mean = matrix(0.3))
+    initial_link <- 0.9
+
+    for (link in c("log", "softplus")) {
+        fit <- glmstarma(matrix(observations, nrow = 1), model = model,
+                        wlist = list(matrix(1)), family = vpoisson(link),
+                        control = list(parameter_init = initial,
+                                       init_link = matrix(initial_link), maxit = 1L))
+        past_observations <- if (link == "log") log1p(observations) else observations
+        feedback <- if (link == "log") identity else function(x) log1p(exp(x))
+
+        compute_link <- function(parameters) {
+            values <- numeric(length(observations))
+            values[1] <- initial_link
+            for (t in seq.int(2L, length(values))) {
+                values[t] <- parameters[1] * feedback(values[t - 1L]) +
+                    parameters[2] + parameters[3] * past_observations[t - 1L]
+            }
+            values[-1L]
+        }
+
+        parameters <- coef(fit)
+        step <- 1e-5
+        expected <- vapply(seq_along(parameters), function(j) {
+            delta <- numeric(length(parameters))
+            delta[j] <- step
+            (compute_link(parameters + delta) - compute_link(parameters - delta)) / (2 * step)
+        }, numeric(length(observations) - 1L))
+        expect_equal(fit$derivatives, expected, tolerance = 1e-6, info = link)
+    }
+})
+
+test_that("empty and inactive lag terms are omitted from fitted models and simulations", {
+    withr::local_seed(42)
+    observations <- rbind(c(2, 4, 6, 9), c(3, 5, 8, 10))
+    weights <- list(diag(2))
+    empty_orders <- list(numeric(0), c(NA_real_, -1), matrix(0, 2, 2), matrix(0, 2, 0))
+
+    for (orders in empty_orders) {
+        lags <- 10L + seq_len(if (is.matrix(orders)) ncol(orders) else length(orders))
+        model <- list(intercept = "homogeneous", past_obs = orders, past_mean = orders,
+                      past_obs_time_lags = lags, past_mean_time_lags = lags)
+        fit <- glmstarma(observations, model, wlist = weights, family = vpoisson())
+        expect_equal(coef(fit), log(mean(observations)), tolerance = 1e-6)
+        expect_identical(names(fit$model), "intercept")
+
+        double_fit <- dglmstarma(observations, model_mean = model, model_dispersion = model,
+                                 family = vquasipoisson(), wlist = weights,
+                                 control = list(max_fits = 1, print_progress = FALSE))
+        expect_identical(names(double_fit$mean$model), "intercept")
+        expect_identical(names(double_fit$dispersion$model), "intercept")
+
+        simulation <- glmstarma.sim(2, list(intercept = 1), model, family = vpoisson(),
+                                     wlist = weights, n_start = 1L)
+        expect_identical(names(simulation$model), "intercept")
+        expect_equal(simulation$link_values, matrix(1, 2, 2))
+    }
+
+    fit <- glmstarma(observations, list(past_mean = matrix(0)), wlist = weights, family = vpoisson())
+    expect_identical(names(fit$model), "intercept")
+})
+
+test_that("active feedback requires an active autoregressive term", {
+    observations <- rbind(c(2, 4, 6, 9), c(3, 5, 8, 10))
+    weights <- list(diag(2))
+    model <- list(intercept = "homogeneous", past_obs = matrix(0), past_mean = 0)
+
+    expect_error(glmstarma(observations, model, wlist = weights, family = vpoisson()),
+                 "without regression on past observations")
+    expect_error(glmstarma.sim(2, list(intercept = 1, past_mean = 0.2), model,
+                               family = vpoisson(), wlist = weights),
+                 "Autoregressive part")
+})
+
+test_that("explicit time lags are positive representable integers", {
+    invalid <- list(0, -1, 1.5, NA_real_, NaN, Inf, .Machine$integer.max + 1,
+                    "1", matrix(1))
+    for (lag in invalid) {
+        expect_error(check_orders(0, lag), "Time lags must be a numeric vector of positive integers")
+    }
+    expect_error(check_orders(c(0, 0), c(1.1, 1.9)),
+                 "Time lags must be a numeric vector of positive integers")
+    expect_error(check_orders(c(0, 0), c(2, 2)), "Time lags must be unique")
+    expect_equal(check_orders(0, .Machine$integer.max)$time_lags, .Machine$integer.max)
+
+    observations <- matrix(c(2, 5, 4, 1, 3, 6, 5, 2, 3, 4,
+                             3, 5, 7, 4, 2, 3, 4, 8, 4, 2), nrow = 2)
+    lags <- c(3, 1)
+    fit <- glmstarma(observations, model = list(past_obs = c(0, 0), past_obs_time_lags = lags),
+                    wlist = list(diag(2)), family = vpoisson())
+    expect_equal(fit$model$past_obs_time_lags, lags)
+    times <- seq.int(max(lags) + 1, ncol(observations))
+    expected <- vapply(lags, function(lag) {
+        as.vector(log1p(observations[, times - lag, drop = FALSE]))
+    }, numeric(length(times) * nrow(observations)))
+    expect_equal(fit$design_matrix[, 2:3, drop = FALSE], expected)
+})
+
 testthat::skip_on_cran()
 test_that("ts is validated", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
@@ -88,7 +223,7 @@ test_that("ts is validated", {
 
 testthat::skip_on_cran()
 test_that("model is handled correctly", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
@@ -177,7 +312,7 @@ test_that("model is handled correctly", {
 
 testthat::skip_on_cran()
 test_that("covariates dimensions are validated", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
@@ -242,7 +377,7 @@ test_that("covariates dimensions are validated", {
 
 testthat::skip_on_cran()
 test_that("wlist arguments are validated", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
@@ -295,7 +430,7 @@ test_that("wlist arguments are validated", {
 
 testthat::skip_on_cran()
 test_that("covariates are checked", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary

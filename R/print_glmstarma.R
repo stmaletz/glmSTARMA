@@ -1,11 +1,26 @@
 # -----------------------------------------------------------------------------
 # File: print_glmstarma.R
-# Purpose: Implement print functions for glmSTARMA models
+# Purpose: Print GLM and DGLM model fits and their coefficient blocks
 # Author: Steffen Maletz
-# Last modified: 2026-08-21
+# Last modified: 2026-12-17
 # -----------------------------------------------------------------------------
 
-# Help function for printing the spatio-temporal parameters
+#' Print one model component with spatial and temporal coefficient labels
+#'
+#' @details
+#' **Callers**
+#'
+#' - print.glmstarma(), print.dglmstarma() and the two simulation print methods.
+#'
+#' **Contract**
+#'
+#' - Inactive matrix positions are displayed as dots using the corresponding order mask.
+#' @param coef_list Intercept and coefficient blocks.
+#' @param model_list Matching model order masks.
+#' @param digits Precision used when displaying coefficients.
+#' @param title Optional heading for the displayed component.
+#' @return The formatted block is written to the console.
+#' @noRd
 print_coef_block <- function(coef_list, model_list, digits, title = NULL){
     if(!is.null(title)){
       title_length <- nchar(title)

@@ -1,3 +1,58 @@
+test_that("rectangle weights preserve rows with no neighbors at the requested order", {
+  weights <- generateW("rectangle", dim = 9, width = 3, maxOrder = 5)
+  expect_length(weights, 6)
+  expect_true(all(vapply(weights, function(weight) all(is.finite(weight)), logical(1))))
+  expect_equal(unname(weights[[4]][5, ]), numeric(9))
+  expect_equal(unname(weights[[4]][1, c(3, 7)]), c(0.5, 0.5))
+  expect_equal(unname(rowSums(weights[[4]])), c(1, 1, 1, 1, 0, 1, 1, 1, 1))
+})
+
+test_that("rectangle weights reject orders beyond the available distances", {
+  expect_error(generateW("rectangle", dim = 9, width = 3, maxOrder = 6),
+               "maxOrder.*5")
+  expect_error(generateW("rectangle", dim = 1, width = 1, maxOrder = 1),
+               "maxOrder.*0")
+})
+
+test_that("line weights extend to the distance between the endpoints", {
+  weights <- generateW("line", dim = 5, maxOrder = 4)
+  expected <- matrix(0, 5, 5)
+  expected[1, 5] <- expected[5, 1] <- 1
+
+  expect_length(weights, 5)
+  expect_equal(unname(weights[[1]]), diag(5))
+  expect_true(all(vapply(weights, function(weight) all(is.finite(weight)), logical(1))))
+  expect_equal(unname(weights[[5]]), expected)
+  expect_equal(unname(rowSums(weights[[4]])), c(1, 1, 0, 1, 1))
+})
+
+test_that("line weights reject orders beyond the endpoint distance", {
+  expect_error(generateW("line", dim = 5, maxOrder = 5), "maxOrder.*4")
+  expect_error(generateW("line", dim = 1, maxOrder = 1), "maxOrder.*0")
+})
+
+test_that("empty spatial weight summaries can be printed", {
+  expect_warning(weights <- generateW("line", dim = 4, maxOrder = -1),
+                 "Returning empty list", fixed = TRUE)
+  result <- summary(weights)
+  expect_identical(result$densities, numeric(0))
+
+  previous <- result
+  previous$densities <- list()
+  for (value in list(result, previous)) {
+    output <- capture.output(printed <- withVisible(print(value)))
+    expect_true("- Number of matrices: 0" %in% trimws(output))
+    expect_false(any(grepl("Non-zero proportions", output, fixed = TRUE)))
+    expect_identical(printed, list(value = value, visible = FALSE))
+  }
+})
+
+test_that("non-empty spatial weight summaries show the non-zero proportions", {
+  result <- summary(generateW("line", dim = 4, maxOrder = 1))
+  expect_identical(result$densities, c(4, 6) / 16)
+  expect_output(print(result), "Non-zero proportions", fixed = TRUE)
+})
+
 # dimension of matrices is correct
 testthat::skip_on_cran()
 test_that("dimension of W matrices is correct", {
@@ -73,8 +128,11 @@ test_that("maxOrder is valid",{
   expect_warning(generateW(method = "rectangle", dim = dim, maxOrder = -2, width = 4))
   expect_warning(generateW(method = "line", dim = dim, maxOrder = -5))
   expect_warning(generateW(method = "circle", dim = dim, maxOrder = -2))
-  expect_no_message(generateW(method = "rectangle", dim = dim, maxOrder = 15, width = 4))
-  expect_error(generateW(method = "line", dim = dim, maxOrder = 11))
+  expect_length(generateW(method = "rectangle", dim = dim, maxOrder = 13, width = 4), 14)
+  expect_error(generateW(method = "rectangle", dim = dim, maxOrder = 15, width = 4),
+               "maxOrder.*13")
+  expect_length(generateW(method = "line", dim = dim, maxOrder = 11), 12)
+  expect_error(generateW(method = "line", dim = dim, maxOrder = 20), "maxOrder.*19")
   expect_warning(generateW(method = "circle", dim = dim, maxOrder = 11))
 
   expect_equal(length(generateW(method = "line", dim = dim, maxOrder = 0)), 1)

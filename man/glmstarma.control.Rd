@@ -34,6 +34,7 @@ glmstarma.control(
 \item \code{"first_obs"}: Use the first (transformed) observed values at each location.
 \item \code{"mean"}: Use the mean of the (transformed) observed values at each location.
 \item \code{"transformed_mean"}: Calculates the mean of the obsverved values at each location and transforms it by the link function.
+\item \code{"parameter"}: Use the mean of the starting intercepts divided by one minus the sum of the starting autoregressive and feedback coefficients, repeated over locations and initial time points.
 \item \code{"zero"}: Use zero as initial value.
 \item (numeric matrix) specifying starting values (rows = location, columns = time, must match maximum temporal order of model)
 }}

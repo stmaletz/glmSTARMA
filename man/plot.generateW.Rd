@@ -6,7 +6,7 @@
 \usage{
 \method{plot}{generateW}(
   x,
-  order = 1,
+  order = 0,
   type = c("matrix", "network"),
   col = NULL,
   node_col = "black",

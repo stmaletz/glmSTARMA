@@ -86,7 +86,7 @@ dglmstarma.control(
 
 \item{convergence_threshold}{Numeric. Convergence threshold for fitting procedure. See details.}
 
-\item{max_fits}{Integer. Maximum number of iterations between fitting mean and dispersion model. See details.}
+\item{max_fits}{Integer. Maximum number of fitting rounds after the initial mean and dispersion fits. See details.}
 
 \item{use_fast_if_const_dispersion}{Logical; whether to use a faster fitting method if the dispersion model is constant, i.e. only an intercept model. See details.}
 
@@ -158,6 +158,7 @@ The arguments \code{constraint_tol}, \code{gradtol}, \code{changetol}, \code{tra
 Some of these arguments are not used by all optimization methods.
 
 Iteration between fitting the mean and dispersion model stops when relative change in log-likelihood or absolute change in parameters is below \code{convergence_threshold} or when \code{max_fits} is reached.
+Rounds that update only one component also count toward \code{max_fits}. When a fit is reused, its estimates and log-likelihood are carried forward, with zero optimizer evaluations and missing starting values for that round.
 
 The \code{optim} method uses the L-BFGS-B algorithm when non-negative parameters are required, otherwise the BFGS algorithm is used. Stability constraints cannot be applied when using \code{optim}.
 Only if \code{method = "nloptr"} stability constraints are supported, and the specified \code{constrain_method} is applied. For optimization we use the SLSQP routine. The constraints implied by \code{constrain_method} are given by:
@@ -169,10 +170,10 @@ Only if \code{method = "nloptr"} stability constraints are supported, and the sp
 
 To avoid numerical issues when fitting the dispersion model, the pseudo observations are clamped in between \code{lower_dispersion} and \code{upper_dispersion}.
 
-If the dispersion model is constant (i.e., only an intercept), setting \code{use_fast_if_const_dispersion = TRUE} the dispersion parameters are estimated using means or colMeans of the Pearson or deviance residuals instead of optimizing the dispersion model.
+With an intercept-only dispersion model and \code{use_fast_if_const_dispersion = TRUE}, a moment estimator uses the pseudo-observations from the fitted time window of the mean model. For a common intercept, the sum of the pseudo-observations is divided by the number of fitted observations across all locations minus the number of mean coefficients. With location-specific intercepts, the degrees of freedom are divided equally across locations.
 Note that this sets the dispersion_link to identity during fitting.
 
-If \code{use_backtracking = TRUE}, the fitting procedure aims to increase the total log-likelihood of the model after each fit by applying a backtracking line search.
+If \code{use_backtracking = TRUE}, each line search compares the last accepted parameters with steps toward the optimizer proposal, holding the other model component and the time window fixed. The first optimized dispersion fit initializes this procedure.
 
 Start values for the optimization can be provided as a named list via \code{parameter_init} or as a character. If a named list is provided, these must match the model orders, see \code{\link{glmstarma.sim}}. Otherwise, \code{parameter_init} must be one of the following:
 \itemize{
@@ -188,7 +189,7 @@ population_hungary <- dat$population_hungary
 W_hungary <- dat$W_hungary
 mean_model <- list(past_obs = 1)
 dispersion_model <- list(past_obs = 1)
-dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"), 
+dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
           dispersion_link = "log", W_hungary,
           control = list(parameter_init = "random", print_progress = FALSE))
 }

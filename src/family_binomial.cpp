@@ -1,13 +1,15 @@
-/* 
+/*
 -----------------------------------------------------------------------------
     File: family_binomial.cpp
-    Purpose: Implementation of Binomial family for different link functions
+    Purpose: Implement binomial sampling, likelihood and link functions
     Author: Steffen Maletz
-    Last modified: 2026-07-15
+    Last modified: 2026-12-17
 -----------------------------------------------------------------------------
 */
 
 #include "glmstarma.h"
+#include "family_distributions.h"
+#include "soft_links.h"
 
 
 
@@ -16,6 +18,7 @@
   These either use functions from R's stats package or use inversion method on copula samples
 */
 
+// `expectation` supplies the mean at each location.
 const arma::vec Binomial::random_observation_independent(const arma::vec &expectation) const
 {
   arma::vec observations(expectation.n_elem, arma::fill::zeros);
@@ -28,6 +31,8 @@ const arma::vec Binomial::random_observation_independent(const arma::vec &expect
   return observations;
 }
 
+// Draw with copula dependence across locations.
+// `expectation` supplies the mean at each location.
 const arma::vec Binomial::random_observation(const arma::vec &expectation) const
 {
     arma::vec observations(expectation.n_elem, arma::fill::zeros);
@@ -41,6 +46,8 @@ const arma::vec Binomial::random_observation(const arma::vec &expectation) const
     return observations;
 }
 
+// Draw independently across locations.
+// `expectation` supplies the means. Dispersion is fixed at one.
 const arma::vec Binomial::random_observation_independent(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
   arma::vec observations(expectation.n_elem, arma::fill::zeros);
@@ -53,6 +60,8 @@ const arma::vec Binomial::random_observation_independent(const arma::vec &expect
   return observations;
 }
 
+// Draw with copula dependence across locations.
+// `expectation` supplies the means. Dispersion is fixed at one.
 const arma::vec Binomial::random_observation(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
   arma::vec observations(expectation.n_elem, arma::fill::zeros);
@@ -71,21 +80,23 @@ const arma::vec Binomial::random_observation(const arma::vec &expectation, const
   Log-likelihood for Binomial family
 */
 
-const double Binomial::log_likelihood(const double &observation, const double &expectation, const double &dispersion_) const 
+// `observation` is the response and `expectation` is its mean.
+// `row` identifies the trial count for this location.
+const double Binomial::log_likelihood(const double &observation, const double &expectation, const double &dispersion_, arma::uword row) const 
 {
-  double value = R::dbinom( observation, n_upper(index_n_upper), expectation / n_upper(index_n_upper), true );
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
-  return value;
+  const double n = binomial::trial_count(n_upper, row);
+  return R::dbinom(observation, n, expectation / n, true);
 }
 
 
 /*
   Deviance and Pearson residuals for Binomial family
 */
-const double Binomial::deviance_residual(const double &observation, const double &expectation) const
+// `observation` is the response and `expectation` is its fitted mean.
+// `row` identifies the trial count for this location.
+const double Binomial::deviance_residual(const double &observation, const double &expectation, arma::uword row) const
 {
-    int n = n_upper(index_n_upper);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    int n = binomial::trial_count(n_upper, row);
     if(observation <= 0.0)
     {
         return 2.0 * n * std::log(n / (n - expectation));
@@ -97,10 +108,12 @@ const double Binomial::deviance_residual(const double &observation, const double
     }
 }
 
-const double Binomial::pearson_residual(const double &observation, const double &expectation) const
+// Compute the squared Pearson residual before applying dispersion.
+// `observation` is the response and `expectation` is its fitted mean.
+// `row` identifies the trial count for this location.
+const double Binomial::pearson_residual(const double &observation, const double &expectation, arma::uword row) const
 {
-    int n = n_upper(index_n_upper);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
+    int n = binomial::trial_count(n_upper, row);
     double p = expectation / n;
     return std::pow(observation - expectation, 2) / (n * p * (1.0 - p));
 }
@@ -109,39 +122,22 @@ const double Binomial::pearson_residual(const double &observation, const double 
   Additional methods for Binomial family
 */
 
-const bool Binomial::valid_expectation(const arma::mat &x) const 
+// Check that means in `x` are finite and within the trial-count bounds.
+const bool Binomial::valid_expectation(const arma::mat &x) const
 {
-  bool is_valid = x.is_finite() && arma::all(arma::vectorise(x) >= 0.0);
-  if(is_valid)
-  {
-    if(n_upper.n_elem > 1)
-    {
-      return arma::all(arma::all(x <= arma::repmat(n_upper, 1, x.n_cols)));
-    } else {
-      return arma::all(arma::vectorise(x) <= n_upper(0));
-    }
-  }
-  return false;
+    return binomial::valid_expectation(x, n_upper);
 }
 
-const arma::mat Binomial::variance_fun(const arma::mat &link_values, const arma::mat &dispersion_) const
+// Check that each mean in `x` lies strictly between zero and the trial count.
+bool Binomial::valid_fit_expectation(const arma::mat &x) const
 {
-    arma::mat fitted = this->inverse_link(link_values);
-    if(n_upper.n_elem > 1)
-    {
-        fitted.each_col() /=  arma::conv_to<arma::vec>::from(n_upper);
-    } else {
-        fitted = fitted / n_upper(0);
-    }
-    arma::mat ones = arma::ones(fitted.n_rows, fitted.n_cols);
-    fitted %= (ones - fitted);
-    if(n_upper.n_elem > 1)
-    {
-        fitted.each_col() %= arma::conv_to<arma::vec>::from(n_upper);
-    } else {
-        fitted *= n_upper(0);
-    }
-    return fitted;
+    return binomial::valid_expectation(x, n_upper, false);
+}
+
+// Evaluate the binomial variance at `expectations` with unit dispersion.
+const arma::mat Binomial::variance_fun(const arma::mat &expectations, const arma::mat &dispersion_) const
+{
+    return binomial::variance(expectations, n_upper);
 }
 
 
@@ -159,69 +155,63 @@ const arma::mat Binomial::variance_fun(const arma::mat &link_values, const arma:
 class SoftClippingBinomial : public Binomial {
   protected:
     const double tuning_param;
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
+    virtual const double link_trafo(const double x, arma::uword) const;
+    virtual const double derivative_link_trafo(const double x, arma::uword) const;
   public:
+    // Configure the binomial family with a softclipping link.
+    // `n` supplies the shared or location-specific trial counts.
+    // `constant` controls link smoothing.
+    // `copula_obj` optionally supplies dependence across locations.
     SoftClippingBinomial(const arma::uvec &n, double constant, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Binomial(n, false, false, copula_obj, "softclipping"), tuning_param(constant){};
-    SoftClippingBinomial(const arma::uvec &n, double constant) : Binomial(n, false, false, "softclipping"), tuning_param(constant){};
+    // Destroy the SoftClippingBinomial object.
     virtual ~SoftClippingBinomial() = default;
 };
 
 
-const double SoftClippingBinomial::inverse_link(const double x) const
+// Map link value `x` to a mean with the softclipping inverse link.
+// `row` identifies the trial count for this location.
+const double SoftClippingBinomial::inverse_link(const double x, arma::uword row) const
 {
-    double upper = 1.0 + exp(x / tuning_param);
-    double lower = 1.0 + exp((x - 1.0) / tuning_param);
-    double value = n_upper(index_n_upper) * tuning_param * std::log(upper / lower);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
-    return value;
+    return soft_links::softclipping_mean(x, tuning_param, binomial::trial_count(n_upper, row));
 }
 
-const double SoftClippingBinomial::link(const double x) const
+// Map mean `x` to the link scale with the softclipping link.
+// `row` identifies the trial count for this location.
+const double SoftClippingBinomial::link(const double x, arma::uword row) const
 {
-    unsigned int n = n_upper(index_n_upper);
-    double upper = std::exp(x / (n * tuning_param)) - 1.0;
-    double lower = 1.0 - std::exp((x - n) / (n * tuning_param));
-    double value = tuning_param * std::log(upper / lower);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
-    return value;
+    return soft_links::softclipping_link(x, tuning_param, binomial::trial_count(n_upper, row));
 }
 
-const double SoftClippingBinomial::derivative_inverse_link(const double x) const
+// Evaluate the softclipping inverse-link slope at link value `x`.
+// `row` identifies the trial count for this location.
+const double SoftClippingBinomial::derivative_inverse_link(const double x, arma::uword row) const
 {
-  double val_first = exp(x / tuning_param) / (1.0 + exp(x / tuning_param));
-  double val_second = exp((x - 1.0) / tuning_param) / (1.0 + exp((x - 1.0) / tuning_param));
-  double value = n_upper(index_n_upper) * (val_first - val_second);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
-  return value;
+    return soft_links::softclipping_derivative(x, tuning_param, binomial::trial_count(n_upper, row));
 }
 
-const double SoftClippingBinomial::observation_trafo(const double x) const
+// Divide observed count `x` by the trial count to obtain the autoregressive predictor.
+// `row` identifies the trial count for this location.
+const double SoftClippingBinomial::observation_trafo(const double x, arma::uword row) const
 {
-  double value = x / n_upper(index_n_upper);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
+  double value = x / binomial::trial_count(n_upper, row);
   return value;
 }
 
 
-const double SoftClippingBinomial::link_trafo(const double x) const
+// Convert past link value `x` to a success probability for feedback via softclipping.
+const double SoftClippingBinomial::link_trafo(const double x, arma::uword) const
 {
-    unsigned int n = n_upper(index_n_upper);
-    double value = inverse_link(x) / n;
-    // index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
-    return value;
+    return soft_links::softclipping_mean(x, tuning_param);
 }
 
-const double SoftClippingBinomial::derivative_link_trafo(const double x) const
+// Evaluate the feedback transformation slope at link value `x`.
+const double SoftClippingBinomial::derivative_link_trafo(const double x, arma::uword) const
 {
-  unsigned int n = n_upper(index_n_upper);
-  double value = derivative_inverse_link(x) / n;
-  // index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
-  return value;
+    return soft_links::softclipping_derivative(x, tuning_param);
 }
 
 
@@ -234,59 +224,51 @@ const double SoftClippingBinomial::derivative_link_trafo(const double x) const
 
 class IdentityBinomial : public Binomial {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the binomial family with an identity link.
+    // `n` supplies the shared or location-specific trial counts.
+    // `copula_obj` optionally supplies dependence across locations.
     IdentityBinomial(const arma::uvec &n, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Binomial(n, false, true, copula_obj, "identity"){};
-    IdentityBinomial(const arma::uvec &n) : Binomial(n, false, true, "identity"){};
+    // Destroy the IdentityBinomial object.
     virtual ~IdentityBinomial() = default;
 };
 
 
-const double IdentityBinomial::inverse_link(const double x) const
+// Map link value `x` to a mean with the identity inverse link.
+// `row` identifies the trial count for this location.
+const double IdentityBinomial::inverse_link(const double x, arma::uword row) const
 {
-    double value = n_upper(index_n_upper) * x; // x is already in the range [0, 1]
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    double value = binomial::trial_count(n_upper, row) * x; // x is already in the range [0, 1]
     return value;
 }
 
-const double IdentityBinomial::link(const double x) const
+// Map mean `x` to the link scale with the identity link.
+// `row` identifies the trial count for this location.
+const double IdentityBinomial::link(const double x, arma::uword row) const
 {
-    double value = x / n_upper(index_n_upper);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    double value = x / binomial::trial_count(n_upper, row);
     return value;
 }
 
-const double IdentityBinomial::derivative_inverse_link(const double x) const
+// Evaluate the identity inverse-link slope at link value `x`.
+// `row` identifies the trial count for this location.
+const double IdentityBinomial::derivative_inverse_link(const double x, arma::uword row) const
 {
-  double value = n_upper(index_n_upper);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+  double value = binomial::trial_count(n_upper, row);
   return value;
 }
 
-const double IdentityBinomial::observation_trafo(const double x) const
+// Divide observed count `x` by the trial count to obtain the autoregressive predictor.
+// `row` identifies the trial count for this location.
+const double IdentityBinomial::observation_trafo(const double x, arma::uword row) const
 {
-    double value = x / n_upper(index_n_upper);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    double value = x / binomial::trial_count(n_upper, row);
     return value;
 }
-
-
-const double IdentityBinomial::link_trafo(const double x) const
-{
-    return x;
-}
-
-const double IdentityBinomial::derivative_link_trafo(const double x) const
-{
-  return 1.0;
-}
-
-
 
 
 /*
@@ -297,47 +279,55 @@ const double IdentityBinomial::derivative_link_trafo(const double x) const
 
 class LogitBinomial : public Binomial {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
+    virtual const double link_trafo(const double x, arma::uword) const;
+    virtual const double derivative_link_trafo(const double x, arma::uword) const;
   public:
+    // Configure the binomial family with a logit link.
+    // `n` supplies the shared or location-specific trial counts.
+    // `copula_obj` optionally supplies dependence across locations.
     LogitBinomial(const arma::uvec &n, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Binomial(n, false, false, copula_obj, "logit"){};
-    LogitBinomial(const arma::uvec &n) : Binomial(n, false, false, "logit"){};
+    // Destroy the LogitBinomial object.
     virtual ~LogitBinomial() = default;
 };
 
-const double LogitBinomial::inverse_link(const double x) const
+// Map link value `x` to a mean with the logit inverse link.
+// `row` identifies the trial count for this location.
+const double LogitBinomial::inverse_link(const double x, arma::uword row) const
 {
-  double value = n_upper(index_n_upper) / (1.0 + exp(-x));
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+  double value = binomial::trial_count(n_upper, row) / (1.0 + exp(-x));
   return value;
 }
 
-const double LogitBinomial::link(const double x) const
+// Map mean `x` to the link scale with the logit link.
+// `row` identifies the trial count for this location.
+const double LogitBinomial::link(const double x, arma::uword row) const
 {
-  double p = x / n_upper(index_n_upper);
+  double p = x / binomial::trial_count(n_upper, row);
   double value = log(p / (1.0 - p));
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
   return value;
 }
 
-const double LogitBinomial::derivative_inverse_link(const double x) const
+// Evaluate the logit inverse-link slope at link value `x`.
+// `row` identifies the trial count for this location.
+const double LogitBinomial::derivative_inverse_link(const double x, arma::uword row) const
 {
-  double value = n_upper(index_n_upper) / (1.0 + exp(-x));
+  double value = binomial::trial_count(n_upper, row) / (1.0 + exp(-x));
   value *= 1.0 - 1.0 / (1 + exp(-x));
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
   return value;
 }
 
-const double LogitBinomial::link_trafo(const double x) const
+// Convert past link value `x` to a success probability for feedback via logit.
+const double LogitBinomial::link_trafo(const double x, arma::uword) const
 {
   return 1.0 / (1.0 + exp(-x));
 }
 
-const double LogitBinomial::derivative_link_trafo(const double x) const
+// Evaluate the feedback transformation slope at link value `x`.
+const double LogitBinomial::derivative_link_trafo(const double x, arma::uword) const
 {
   double value = 1.0 / (1.0 + exp(-x));
   value *= 1.0 - 1.0 / (1 + exp(-x));
@@ -347,10 +337,11 @@ const double LogitBinomial::derivative_link_trafo(const double x) const
 
 
 
-const double LogitBinomial::observation_trafo(const double x) const
+// Divide observed count `x` by the trial count to obtain the autoregressive predictor.
+// `row` identifies the trial count for this location.
+const double LogitBinomial::observation_trafo(const double x, arma::uword row) const
 {
-  double value = x / n_upper(index_n_upper);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
+  double value = x / binomial::trial_count(n_upper, row);
   return value;
 }
 
@@ -364,45 +355,53 @@ const double LogitBinomial::observation_trafo(const double x) const
 
 class ProbitBinomial : public Binomial {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
+    virtual const double link_trafo(const double x, arma::uword) const;
+    virtual const double derivative_link_trafo(const double x, arma::uword) const;
   public:
+    // Configure the binomial family with a probit link.
+    // `n` supplies the shared or location-specific trial counts.
+    // `copula_obj` optionally supplies dependence across locations.
     ProbitBinomial(const arma::uvec &n, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Binomial(n, false, false, copula_obj, "probit"){};
-    ProbitBinomial(const arma::uvec &n) : Binomial(n, false, false, "probit"){};
+    // Destroy the ProbitBinomial object.
     virtual ~ProbitBinomial() = default;
 };
 
-const double ProbitBinomial::inverse_link(const double x) const
+// Map link value `x` to a mean with the probit inverse link.
+// `row` identifies the trial count for this location.
+const double ProbitBinomial::inverse_link(const double x, arma::uword row) const
 {
-    double value = n_upper(index_n_upper) * R::pnorm( x, 0.0, 1.0, true, false);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    double value = binomial::trial_count(n_upper, row) * R::pnorm( x, 0.0, 1.0, true, false);
     return value;
 }
 
-const double ProbitBinomial::link(const double x) const
+// Map mean `x` to the link scale with the probit link.
+// `row` identifies the trial count for this location.
+const double ProbitBinomial::link(const double x, arma::uword row) const
 {
-    double value = R::qnorm( x / n_upper(index_n_upper), 0.0, 1.0, true, false);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    double value = R::qnorm( x / binomial::trial_count(n_upper, row), 0.0, 1.0, true, false);
     return value;
 }
 
-const double ProbitBinomial::derivative_inverse_link(const double x) const
+// Evaluate the probit inverse-link slope at link value `x`.
+// `row` identifies the trial count for this location.
+const double ProbitBinomial::derivative_inverse_link(const double x, arma::uword row) const
 {
-  double value = n_upper(index_n_upper) * R::dnorm( x, 0.0, 1.0, false);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+  double value = binomial::trial_count(n_upper, row) * R::dnorm( x, 0.0, 1.0, false);
   return value;
 }
 
-const double ProbitBinomial::link_trafo(const double x) const
+// Convert past link value `x` to a success probability for feedback via probit.
+const double ProbitBinomial::link_trafo(const double x, arma::uword) const
 {
     return R::pnorm( x, 0.0, 1.0, true, false);;
 }
 
-const double ProbitBinomial::derivative_link_trafo(const double x) const
+// Evaluate the feedback transformation slope at link value `x`.
+const double ProbitBinomial::derivative_link_trafo(const double x, arma::uword) const
 {
   return R::dnorm( x, 0.0, 1.0, false);
 }
@@ -410,10 +409,11 @@ const double ProbitBinomial::derivative_link_trafo(const double x) const
 
 
 
-const double ProbitBinomial::observation_trafo(const double x) const
+// Divide observed count `x` by the trial count to obtain the autoregressive predictor.
+// `row` identifies the trial count for this location.
+const double ProbitBinomial::observation_trafo(const double x, arma::uword row) const
 {
-  double value = x / n_upper(index_n_upper);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
+  double value = x / binomial::trial_count(n_upper, row);
   return value;
 }
 
@@ -424,7 +424,8 @@ const double ProbitBinomial::observation_trafo(const double x) const
 */
 
 
-Binomial* Binomial::create(const Rcpp::List &family, Rcpp::S4& copula_obj)
+// `family` supplies the R family settings, and `copula_obj` supplies spatial dependence.
+Binomial* Binomial::create(const Rcpp::List &family, const Rcpp::Nullable<Rcpp::S4> &copula_obj)
 {
   std::string link = Rcpp::as<std::string>(family["link"]);
   Rcpp::IntegerVector size = family["size"];
@@ -446,27 +447,5 @@ Binomial* Binomial::create(const Rcpp::List &family, Rcpp::S4& copula_obj)
     return new ProbitBinomial(n, copula_obj);
   } else {
     throw std::invalid_argument("The desired link is currently not yet implemented.");
-  }
-}
-
-Binomial* Binomial::create(const Rcpp::List &family)
-{
-  std::string link = Rcpp::as<std::string>(family["link"]);
-  Rcpp::IntegerVector size = family["size"];
-  arma::uvec n = Rcpp::as<arma::uvec>(size);
-  if(link == "identity")
-  {
-    return new IdentityBinomial(n);
-  } else if(link == "softclipping")
-  {
-    Rcpp::NumericVector temp_const = family["const"];
-    double constant = temp_const[0];
-    return new SoftClippingBinomial(n, constant);
-  } else if(link == "logit") {
-      return new LogitBinomial(n);
-  } else if(link == "probit") {
-      return new ProbitBinomial(n);
-  } else {
-      throw std::invalid_argument("The desired link is currently not yet implemented.");
   }
 }

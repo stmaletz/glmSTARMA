@@ -1,3 +1,10 @@
+# -----------------------------------------------------------------------------
+# File: chickenpox.R
+# Purpose: Document the Hungarian chickenpox example data
+# Author: Steffen Maletz
+# Last modified: 2026-12-17
+# -----------------------------------------------------------------------------
+
 #' @title Chickenpox Infections in Hungary
 #'
 #' @description Multivariate count time series consisting of weekly chickenpox infections in the districts of Hungary.
@@ -49,8 +56,8 @@
 #'
 #' mean_model <- list(past_obs = rep(1, 7))
 #' dispersion_model <- list(past_obs = 1)
-#' dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"), 
-#'            dispersion_link = "log", wlist = W_hungary, mean_covariates = covariates)
+#' dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
+#'            dispersion_link = "log", wlist = W_hungary, covariates_mean = covariates)
 #' }
 #' @docType data
 #' @name chickenpox

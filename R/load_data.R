@@ -1,10 +1,9 @@
 # -----------------------------------------------------------------------------
 # File: load_data.R
-# Purpose: Methods to load example datasets from the glmSTARMA GitHub repository
+# Purpose: Download, cache and remove example datasets
 # Author: Steffen Maletz
-# Last modified: 2026-01-14
+# Last modified: 2026-12-17
 # -----------------------------------------------------------------------------
-
 
 #' @title Load Example Datasets
 #'
@@ -19,6 +18,7 @@
 #' This function downloads example datasets from the glmSTARMA GitHub repository and caches them in a directory specified by the user.
 #' The default directory is a user-specific data directory of the \code{glmSTARMA} package.
 #' If the dataset has already been downloaded to the specified directory, it is loaded from the local cache unless \code{refresh = TRUE} is specified.
+#' A failed refresh reports an error and preserves the previously cached file.
 #'
 #' @seealso \code{\link{delete_glmSTARMA_data}}, \code{\link{rota}}, \code{\link{chickenpox}}, \code{\link{sst}} 
 #' @examples
@@ -41,32 +41,46 @@ load_data <- function(name = NULL, refresh = FALSE, directory = tools::R_user_di
 
   # user data directory
   if (!dir.exists(directory)) {
-    dir.create(directory, recursive = TRUE)
+    dir.create(directory, recursive = TRUE, showWarnings = FALSE)
+    if (!dir.exists(directory)) {
+      stop("Could not create the dataset cache directory: ", directory, call. = FALSE)
+    }
   }
   data_file <- file.path(directory, file_name)
 
-  # Download only if file is missing or refresh is requested
-  if (!file.exists(data_file) || isTRUE(refresh)) {
-    tryCatch(
-      utils::download.file(url, data_file, mode = "wb", quiet = TRUE),
-      error = function(e) {
-        if (!file.exists(data_file)) {
-          stop(
-            "Data could not be downloaded.\n",
-            "No internet connection or file does not exist.\n\n",
-            "URL: ", url,
-            call. = FALSE
-          )
-        }
-      }
-    )
+  read_dataset <- function(path) {
+    env <- new.env(parent = emptyenv())
+    objects <- load(path, envir = env)
+    mget(objects, envir = env)
+  }
+  if (file.exists(data_file) && !isTRUE(refresh)) {
+    return(read_dataset(data_file))
   }
 
-  # Load the .rda file into an isolated environment
-  env <- new.env(parent = emptyenv())
-  objs <- load(data_file, envir = env)
+  # Stage the download beside the cache so it can be published with one rename.
+  download_file <- tempfile(pattern = paste0(".", file_name, "-"), tmpdir = directory)
+  on.exit(unlink(download_file, expand = FALSE), add = TRUE)
+  download_error <- function(reason) {
+    stop("Data could not be downloaded.\nURL: ", url, "\n", reason, call. = FALSE)
+  }
+  status <- tryCatch(
+    utils::download.file(url, download_file, mode = "wb", quiet = TRUE),
+    error = function(e) download_error(conditionMessage(e))
+  )
+  if (!isTRUE(status == 0L)) {
+    download_error(paste("The download returned status", status))
+  }
 
-  mget(objs, envir = env)
+  dataset <- tryCatch(
+    read_dataset(download_file),
+    error = function(e) {
+      stop("Downloaded dataset '", name, "' is invalid: ", conditionMessage(e), call. = FALSE)
+    }
+  )
+  if (!suppressWarnings(file.rename(download_file, data_file))) {
+    stop("Could not replace the cached dataset at ", data_file, ".", call. = FALSE)
+  }
+  dataset
 }
 
 
@@ -79,6 +93,7 @@ load_data <- function(name = NULL, refresh = FALSE, directory = tools::R_user_di
 #' This function deletes datasets that were previously downloaded and cached using \code{load_data()}
 #' from the user-specific data directory.
 #' If no datasets are found in the cache, a message is printed and no action is taken.
+#' If a file cannot be deleted, a message identifies it and the remaining requested deletions are attempted.
 #' @seealso \code{\link{load_data}}, \code{\link{rota}}, \code{\link{chickenpox}}, \code{\link{sst}} 
 #' @examples
 #' delete_glmSTARMA_data("chickenpox")  # Only gives a message if dataset is not cached
@@ -105,10 +120,11 @@ delete_glmSTARMA_data <- function(name = NULL) {
             if(!file.exists(target)){
                 message("The dataset '", nam, "' is not in the cache.", call. = FALSE)
                 rtrn_val <- FALSE
+            } else if (unlink(target, expand = FALSE) != 0L) {
+                message("Could not delete the cached dataset '", nam, "': ", target)
+                rtrn_val <- FALSE
             } else {
-              unlink(target)
-              msg <- paste0("Deleted: ", nam)
-              message(msg)
+                message("Deleted: ", nam)
             }
         }
         return(invisible(rtrn_val))

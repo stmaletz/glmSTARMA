@@ -1,14 +1,116 @@
 # -----------------------------------------------------------------------------
 # File: control.R
-# Purpose: Functions for setting control parameters for fitting and simulation
+# Purpose: Resolve and validate controls for model fitting and simulation
 # Author: Steffen Maletz
-# Last modified: 2026-07-13
+# Last modified: 2026-12-17
 # -----------------------------------------------------------------------------
+
+#' Collect the controls passed through the model entry point
+#'
+#' @details
+#' **Callers**
+#'
+#' - glmstarma(), dglmstarma(), glmstarma.sim() and dglmstarma.sim() before calling C++.
+#'
+#' **Contract**
+#'
+#' - The default-control path also recognizes the former positional control list.
+#' @param constructor Public control function that supplies defaults and validates options.
+#' @param control Explicit control list or the list captured by the entry point default.
+#' @param dots Separately captured options when control was explicit. NULL selects the default-control path.
+#' @return A named list created by the control function.
+#' @noRd
+resolve_control <- function(constructor, control, dots = NULL) {
+    stopifnot("control must be a list" = is.list(control))
+    default_control <- is.null(dots)
+    if (default_control) {
+        dots <- control
+        control <- list()
+    }
+    dot_names <- names(dots) %||% rep.int("", length(dots))
+    unnamed <- which(!nzchar(dot_names))
+    if (length(unnamed)) {
+        # Preserve a control list passed in its former position.
+        if (!default_control || length(unnamed) != 1L || !is.list(dots[[unnamed]])) {
+            stop("Control options supplied through '...' must be named.", call. = FALSE)
+        }
+        control <- dots[[unnamed]]
+        dots <- dots[-unnamed]
+    }
+    unknown <- setdiff(names(dots), names(formals(constructor)))
+    if (length(unknown)) {
+        stop(sprintf("Unknown control options in '...': %s.", paste(unknown, collapse = ", ")),
+             call. = FALSE)
+    }
+    do.call(constructor, c(control, dots))
+}
+
+#' Validate named logical control switches
+#'
+#' @details
+#' **Callers**
+#'
+#' - The two fit-control constructors and glmstarma_sim.control().
+#' @param ... Named options, each required to be a single non-missing logical value.
+#' @return Invisibly NULL on success.
+#' @noRd
+check_logical_controls <- function(...) {
+    controls <- list(...)
+    for (name in names(controls)) {
+        x <- controls[[name]]
+        if (!is.logical(x) || !is.null(dim(x)) || length(x) != 1L || is.na(x)) {
+            stop(sprintf("'%s' must be a single non-missing logical value.", name), call. = FALSE)
+        }
+    }
+}
+
+#' Validate an individual numeric control value
+#'
+#' @details
+#' **Callers**
+#'
+#' - check_optimizer_controls() for shared optimizer checks.
+#' - Simulation and DGLM control constructors for their own numeric options.
+#' @param x Control value.
+#' @param name Name used in the error message.
+#' @param allow_infinite Whether an infinite scalar can be used as a limit.
+#' @return Invisibly NULL on success.
+#' @noRd
+check_numeric_control <- function(x, name, allow_infinite = FALSE) {
+    if (!is_numeric_scalar(x) || (!allow_infinite && !is.finite(x))) {
+        requirement <- if (allow_infinite) "non-missing" else "finite"
+        stop(sprintf("'%s' must be a single %s numeric value.", name, requirement), call. = FALSE)
+    }
+}
+
+#' Validate options shared by the GLM and DGLM optimizers
+#'
+#' @details
+#' **Callers**
+#'
+#' - glmstarma.control() and dglmstarma.control() before assembling the native control list.
+#' @param maxit Iteration or evaluation limit.
+#' @param trace Optimizer trace level.
+#' @param lmm Size of the limited-memory history.
+#' @param abstol Absolute stopping tolerance.
+#' @param ... Additional named numeric options that must be finite scalars.
+#' @return Invisibly NULL on success.
+#' @noRd
+check_optimizer_controls <- function(maxit, trace, lmm, abstol, ...) {
+    check_integer_scalar(maxit, "maxit")
+    check_integer_scalar(trace, "trace")
+    check_integer_scalar(lmm, "lmm", minimum = 1)
+    check_numeric_control(abstol, "abstol", allow_infinite = TRUE)
+    controls <- list(...)
+    for (name in names(controls)) {
+        check_numeric_control(controls[[name]], name)
+    }
+}
 
 
 #' @rdname glmstarma_sim.control
 #' @title Control Parameters for Simulation of \code{glmstarma} Models
-#' @description List of control parameters to be passed to the \code{glmstarma.sim} function.
+#' @description List of control parameters for \code{glmstarma.sim} and \code{dglmstarma.sim}.
 #' @param return_burn_in Logical; if \code{TRUE}, include the burn-in period in the returned simulated data. Default is \code{FALSE}.
 #' @param init_link Character or matrix. Method to initialize first link values in the burn-in period. See details.
 #' @param use_sparsity Logical; whether to use sparse matrices for the neighborhood matrices.
@@ -16,19 +118,26 @@
 #' @param dispersion_constant Numeric constant that is added to the pseudo observations in the dispersion model with a log-link to avoid numerical issues.
 #'
 #' @details
-#' This function validates control arguments for \code{glmstarma.sim}.
-#' By default, the initial link values for the burn-in period are generated by calculating the unconditional mean of the process based on the model parameters, ignoring covariates.
-#' Different initial link values can submitted as a numeric matrix, with \eqn{p} rows (number of locations) and \code{max_time_lag} columns (maximum time lag of the model).
+#' With \code{init_link = "parameter"}, initial mean-model link values are calculated from the model parameters, ignoring covariates.
+#' To supply initial mean-model link values, use a finite numeric matrix with one row per location and one column per maximum active time lag.
+#' In \code{dglmstarma.sim}, the number of columns is the larger of the mean and dispersion models' maximum time lags. A model without active lags requires zero columns.
 #'
 #' @return A named list of control parameters
 #'
-#' @seealso \code{\link{glmstarma.sim}}, \code{\link{glmstarma.control}}
+#' @seealso \code{\link{glmstarma.sim}}, \code{\link{dglmstarma.sim}}, \code{\link{glmstarma.control}}
 #' @export
 glmstarma_sim.control <- function(return_burn_in = FALSE, init_link = "parameter", use_sparsity = TRUE, sparsity_threshold = 2 / 3, dispersion_constant = 1){
+    check_logical_controls(return_burn_in = return_burn_in, use_sparsity = use_sparsity)
+    check_numeric_control(sparsity_threshold, "sparsity_threshold")
+    check_numeric_control(dispersion_constant, "dispersion_constant")
     stopifnot("'dispersion_constant' must be numeric and non-negative" = is.numeric(dispersion_constant) && dispersion_constant >= 0)
-    stopifnot("init_link must be 'parameter' or a matrix with first link-values" = (init_link == "parameter") || is.matrix(init_link))
-    stopifnot("'return_burn_in' must be logical" = is.logical(return_burn_in))
-    stopifnot("'use_sparsity' must be logical" = is.logical(use_sparsity))
+    if (is.matrix(init_link)) {
+        if (!is.numeric(init_link) || any(!is.finite(init_link))) {
+            stop("'init_link' must be a finite numeric matrix.", call. = FALSE)
+        }
+    } else if (!is.character(init_link) || !is.null(dim(init_link)) || !isTRUE(init_link == "parameter")) {
+        stop("'init_link' must be 'parameter' or a finite numeric matrix.", call. = FALSE)
+    }
     stopifnot("'sparsity_threshold' must be a numeric between 0 and 1" = is.numeric(sparsity_threshold) && sparsity_threshold >= 0 && sparsity_threshold <= 1)
     return(list(return_burn_in = return_burn_in, init_link = init_link, use_sparsity = use_sparsity, sparsity_threshold = sparsity_threshold, dispersion_constant = dispersion_constant))
 }
@@ -42,6 +151,7 @@ glmstarma_sim.control <- function(return_burn_in = FALSE, init_link = "parameter
 #' * \code{"first_obs"}: Use the first (transformed) observed values at each location.
 #' * \code{"mean"}: Use the mean of the (transformed) observed values at each location.
 #' * \code{"transformed_mean"}: Calculates the mean of the obsverved values at each location and transforms it by the link function.
+#' * \code{"parameter"}: Use the mean of the starting intercepts divided by one minus the sum of the starting autoregressive and feedback coefficients, repeated over locations and initial time points.
 #' * \code{"zero"}: Use zero as initial value.
 #' * (numeric matrix) specifying starting values (rows = location, columns = time, must match maximum temporal order of model)
 #' @param dispersion_est_type Character. Estimation of global dispersion parameter either based on deviance (\code{"deviance"}) or pearson residuals (\code{"pearson"}), if applicable.
@@ -101,13 +211,17 @@ glmstarma_sim.control <- function(return_burn_in = FALSE, init_link = "parameter
 glmstarma.control <- function(parameter_init = "zero", init_link = "first_obs", dispersion_est_type = "deviance", use_sparsity = TRUE, sparsity_threshold = 2 / 3, 
                                 method = "nloptr", constrained = TRUE, constraint_tol = 1e-8, constrain_method = "sum_of_absolutes", gradtol = sqrt(.Machine$double.eps), changetol = sqrt(.Machine$double.eps),
                                 trace = 0L, fnscale = 1.0, maxit = 10000L, abstol = -Inf, reltol = sqrt(.Machine$double.eps), lmm = 5, factr = 1e7, pgtol = 0.0){
+    check_logical_controls(use_sparsity = use_sparsity, constrained = constrained)
+    check_optimizer_controls(maxit, trace, lmm, abstol, sparsity_threshold = sparsity_threshold,
+                             constraint_tol = constraint_tol, gradtol = gradtol, changetol = changetol,
+                             fnscale = fnscale, reltol = reltol, factr = factr, pgtol = pgtol)
     if(is.character(parameter_init)){
         parameter_init <- match.arg(parameter_init, c("zero", "random"))
     } else {
         stopifnot("If not automatically chosen, parameters must be submitted as list" = is.list(parameter_init))
     }
     constrain_method <- match.arg(constrain_method, c("sum_of_absolutes", "absolute_sum", "soft"))
-    if(is.character(init_link)){
+    if(is.character(init_link) && is.null(dim(init_link))){
         init_link <- match.arg(init_link, c("first_obs", "mean", "transformed_mean", "parameter", "zero"))
     } else {
         stopifnot("init_link has to be a character or a matrix" = is.matrix(init_link))
@@ -148,7 +262,7 @@ glmstarma.control <- function(parameter_init = "zero", init_link = "first_obs", 
 #' @param print_progress Logical; whether to print progress information during fitting.
 #' @param print_warnings Logical; whether to print warnings if convergence was not achieved (only applicable if \code{print_progress} is \code{TRUE}).
 #' @param convergence_threshold Numeric. Convergence threshold for fitting procedure. See details.
-#' @param max_fits Integer. Maximum number of iterations between fitting mean and dispersion model. See details.
+#' @param max_fits Integer. Maximum number of fitting rounds after the initial mean and dispersion fits. See details.
 #' @param use_fast_if_const_dispersion Logical; whether to use a faster fitting method if the dispersion model is constant, i.e. only an intercept model. See details.
 #' @param use_backtracking Logical; whether to use backtracking line search when updating parameters in the fitting procedure. Default is \code{TRUE}. See details.
 #' @param alpha_shrink Numeric; shrinkage factor for backtracking line search. Default is \code{0.5}.
@@ -190,6 +304,7 @@ glmstarma.control <- function(parameter_init = "zero", init_link = "first_obs", 
 #' Some of these arguments are not used by all optimization methods. 
 #'
 #' Iteration between fitting the mean and dispersion model stops when relative change in log-likelihood or absolute change in parameters is below \code{convergence_threshold} or when \code{max_fits} is reached.
+#' Rounds that update only one component also count toward \code{max_fits}. When a fit is reused, its estimates and log-likelihood are carried forward, with zero optimizer evaluations and missing starting values for that round.
 #'
 #' The \code{optim} method uses the L-BFGS-B algorithm when non-negative parameters are required, otherwise the BFGS algorithm is used. Stability constraints cannot be applied when using \code{optim}.
 #' Only if \code{method = "nloptr"} stability constraints are supported, and the specified \code{constrain_method} is applied. For optimization we use the SLSQP routine. The constraints implied by \code{constrain_method} are given by:
@@ -199,10 +314,10 @@ glmstarma.control <- function(parameter_init = "zero", init_link = "first_obs", 
 #'
 #' To avoid numerical issues when fitting the dispersion model, the pseudo observations are clamped in between \code{lower_dispersion} and \code{upper_dispersion}.
 #'
-#' If the dispersion model is constant (i.e., only an intercept), setting \code{use_fast_if_const_dispersion = TRUE} the dispersion parameters are estimated using means or colMeans of the Pearson or deviance residuals instead of optimizing the dispersion model.
+#' With an intercept-only dispersion model and \code{use_fast_if_const_dispersion = TRUE}, a moment estimator uses the pseudo-observations from the fitted time window of the mean model. For a common intercept, the sum of the pseudo-observations is divided by the number of fitted observations across all locations minus the number of mean coefficients. With location-specific intercepts, the degrees of freedom are divided equally across locations.
 #' Note that this sets the dispersion_link to identity during fitting.
 #'
-#' If \code{use_backtracking = TRUE}, the fitting procedure aims to increase the total log-likelihood of the model after each fit by applying a backtracking line search.
+#' If \code{use_backtracking = TRUE}, each line search compares the last accepted parameters with steps toward the optimizer proposal, holding the other model component and the time window fixed. The first optimized dispersion fit initializes this procedure.
 #'
 #' Start values for the optimization can be provided as a named list via \code{parameter_init} or as a character. If a named list is provided, these must match the model orders, see \code{\link{glmstarma.sim}}. Otherwise, \code{parameter_init} must be one of the following:
 #' * \code{"zero"}: All parameters initialized to (near) zero. If parameters must be non-negative a small value within the feasible region is used.
@@ -216,7 +331,7 @@ glmstarma.control <- function(parameter_init = "zero", init_link = "first_obs", 
 #' W_hungary <- dat$W_hungary
 #' mean_model <- list(past_obs = 1)
 #' dispersion_model <- list(past_obs = 1)
-#' dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"), 
+#' dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
 #'           dispersion_link = "log", W_hungary,
 #'           control = list(parameter_init = "random", print_progress = FALSE))
 #' }
@@ -231,6 +346,19 @@ dglmstarma.control <- function(dispersion_constant = 1, parameter_init = "zero",
                                 constrain_method_mean = "sum_of_absolutes", constrain_method_dispersion = "sum_of_absolutes", gradtol = sqrt(.Machine$double.eps), changetol = sqrt(.Machine$double.eps),
                                 trace = 0L, fnscale = 1.0, maxit = 10000L, abstol = -Inf, reltol = sqrt(.Machine$double.eps), lmm = 5, factr = 1e7, pgtol = 0.0)
 {
+    check_logical_controls(use_sparsity = use_sparsity, use_backtracking = use_backtracking,
+                           print_progress = print_progress, print_warnings = print_warnings,
+                           use_fast_if_const_dispersion = use_fast_if_const_dispersion,
+                           drop_max_mean_lag = drop_max_mean_lag, previous_param_as_start = previous_param_as_start,
+                           constrained_mean = constrained_mean, constrained_dispersion = constrained_dispersion)
+    check_optimizer_controls(maxit, trace, lmm, abstol, sparsity_threshold = sparsity_threshold,
+                             constraint_tol = constraint_tol, gradtol = gradtol, changetol = changetol,
+                             fnscale = fnscale, reltol = reltol, factr = factr, pgtol = pgtol,
+                             dispersion_constant = dispersion_constant, alpha_shrink = alpha_shrink,
+                             alpha_start = alpha_start, min_alpha = min_alpha,
+                             convergence_threshold = convergence_threshold, lower_dispersion = lower_dispersion)
+    check_numeric_control(upper_dispersion, "upper_dispersion", allow_infinite = TRUE)
+    check_integer_scalar(max_fits, "max_fits", minimum = 1, maximum = .Machine$integer.max - 1)
     stopifnot("'dispersion_constant' must be numeric and non-negative" = is.numeric(dispersion_constant) && dispersion_constant >= 0)
     if(is.character(parameter_init)){
         parameter_init <- match.arg(parameter_init, c("zero", "random")) # Evtl. noch andere Methoden ergaenzen
@@ -244,27 +372,19 @@ dglmstarma.control <- function(dispersion_constant = 1, parameter_init = "zero",
     }
     constrain_method_mean <- match.arg(constrain_method_mean, c("sum_of_absolutes", "absolute_sum", "soft"))
     constrain_method_dispersion <- match.arg(constrain_method_dispersion, c("sum_of_absolutes", "absolute_sum"))
-    if(is.character(init_link)){
+    if(is.character(init_link) && is.null(dim(init_link))){
         init_link <- match.arg(init_link, c("first_obs", "mean", "transformed_mean", "zero"))
     } else {
         stopifnot("init_link has to be a character or a matrix" = is.matrix(init_link))
     }
-    if(is.character(init_dispersion)){
+    if(is.character(init_dispersion) && is.null(dim(init_dispersion))){
         init_dispersion <- match.arg(init_dispersion, c("first_obs", "mean", "transformed_mean", "zero"))
     } else {
         stopifnot("init_dispersion has to be a character or a matrix" = is.matrix(init_dispersion))
     }
     method <- match.arg(method, c("nloptr", "optim"))
 
-    use_sparsity <- as.logical(use_sparsity)
-    sparsity_threshold <- as.numeric(sparsity_threshold)
-    drop_max_mean_lag <- as.logical(drop_max_mean_lag)
-    previous_param_as_start <- as.logical(previous_param_as_start)
-    print_progress <- as.logical(print_progress)
-    print_warnings <- as.logical(print_warnings)
-    use_backtracking <- as.logical(use_backtracking)
     stopifnot("'convergence_threshold' must be numeric and non-negative" = is.numeric(convergence_threshold) && convergence_threshold >= 0,
-              "'max_fits' must be a positive integer" = is.numeric(max_fits) && max_fits > 0 && (max_fits %% 1 == 0),
               "'lower_dispersion' must be numeric and non-negative" = is.numeric(lower_dispersion) && lower_dispersion >= 0,
               "'upper_dispersion' must be numeric and larger than 'lower_dispersion'" = is.numeric(upper_dispersion) && upper_dispersion > lower_dispersion,
               "'alpha_shrink', 'alpha_start', and 'min_alpha' must be numeric and positive" = is.numeric(alpha_shrink) && alpha_shrink > 0 && is.numeric(alpha_start) && alpha_start > 0 && is.numeric(min_alpha) && min_alpha > 0,

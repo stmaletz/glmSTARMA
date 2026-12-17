@@ -1,3 +1,10 @@
+# -----------------------------------------------------------------------------
+# File: glmstarma_package.R
+# Purpose: Provide package documentation and namespace directives
+# Author: Steffen Maletz
+# Last modified: 2026-12-17
+# -----------------------------------------------------------------------------
+
 #' @docType package
 #' @name glmSTARMA-package
 #' @details

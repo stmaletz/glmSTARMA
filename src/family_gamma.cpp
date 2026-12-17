@@ -1,13 +1,14 @@
-/* 
+/*
 -----------------------------------------------------------------------------
     File: family_gamma.cpp
-    Purpose: Implementation of Gamma family for different link functions
+    Purpose: Implement Gamma sampling, likelihood and link functions
     Author: Steffen Maletz
-    Last modified: 2026-11-04
+    Last modified: 2026-12-17
 -----------------------------------------------------------------------------
 */
 
 #include "glmstarma.h"
+#include "family_distributions.h"
 
 
 /*
@@ -15,6 +16,7 @@
   These either use functions from R's stats package or use inversion method on copula samples
 */
 
+// `expectation` supplies the mean at each location.
 const arma::vec Gamma::random_observation_independent(const arma::vec &expectation) const
 {
   if(!this->const_dispersion && dispersion_matrix.n_cols != 1)
@@ -31,6 +33,8 @@ const arma::vec Gamma::random_observation_independent(const arma::vec &expectati
   return observations;
 }
 
+// Draw with copula dependence across locations.
+// `expectation` supplies the mean at each location.
 const arma::vec Gamma::random_observation(const arma::vec &expectation) const
 {
     if(!this->const_dispersion && dispersion_matrix.n_cols != 1)
@@ -49,6 +53,8 @@ const arma::vec Gamma::random_observation(const arma::vec &expectation) const
     return observations;
 }
 
+// Draw independently across locations.
+// `expectation` and `dispersion_` supply the means and dispersions by location.
 const arma::vec Gamma::random_observation_independent(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
   arma::vec observations(expectation.n_elem, arma::fill::zeros);
@@ -61,6 +67,8 @@ const arma::vec Gamma::random_observation_independent(const arma::vec &expectati
   return observations;
 }
 
+// Draw with copula dependence across locations.
+// `expectation` and `dispersion_` supply the means and dispersions by location.
 const arma::vec Gamma::random_observation(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
     arma::vec observations(expectation.n_elem, arma::fill::zeros);
@@ -79,7 +87,8 @@ const arma::vec Gamma::random_observation(const arma::vec &expectation, const ar
 /*
   Log-likelihood for Gamma family
 */
-const double Gamma::log_likelihood(const double &observation, const double &expectation, const double &dispersion_) const 
+// `observation` is the response and `expectation` is its mean, with dispersion `dispersion_`.
+const double Gamma::log_likelihood(const double &observation, const double &expectation, const double &dispersion_, arma::uword) const 
 {
   double shap = 1.0 / dispersion_;
   return R::dgamma(observation, shap, expectation * dispersion_, true);
@@ -89,12 +98,15 @@ const double Gamma::log_likelihood(const double &observation, const double &expe
 /*
     Deviance and Pearson residuals for Gamma family
 */
-const double Gamma::deviance_residual(const double &observation, const double &expectation) const
+// `observation` is the response and `expectation` is its fitted mean.
+const double Gamma::deviance_residual(const double &observation, const double &expectation, arma::uword) const
 {
     return 2.0 * ((observation - expectation) / expectation - std::log(observation / expectation ) );  
 }
 
-const double Gamma::pearson_residual(const double &observation, const double &expectation) const
+// Compute the squared Pearson residual before applying dispersion.
+// `observation` is the response and `expectation` is its fitted mean.
+const double Gamma::pearson_residual(const double &observation, const double &expectation, arma::uword) const
 {
     return std::pow(observation - expectation, 2) / std::pow(expectation, 2);
 }
@@ -104,15 +116,16 @@ const double Gamma::pearson_residual(const double &observation, const double &ex
   Additional methods for Gamma family
 */
 
+// Check that all candidate means in `x` are finite and strictly positive.
 const bool Gamma::valid_expectation(const arma::mat &x) const 
 {
   return x.is_finite() && arma::all(arma::vectorise(x) > 0.0);
 }
 
-const arma::mat Gamma::variance_fun(const arma::mat &link_values, const arma::mat &dispersion_) const
+// Evaluate the gamma variance at means `expectations` and dispersions `dispersion_`.
+const arma::mat Gamma::variance_fun(const arma::mat &expectations, const arma::mat &dispersion_) const
 {
-    arma::mat response = this->inverse_link(link_values);
-    return (response % response) % dispersion_;
+    return (expectations % expectations) % dispersion_;
 }
 
 /*
@@ -124,48 +137,44 @@ const arma::mat Gamma::variance_fun(const arma::mat &link_values, const arma::ma
 class LogGamma : public Gamma {
   protected:
     const double added_constant;
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the gamma family with a log link.
+    // Dispersion may be shared or vary by location or time.
+    // `constant` offsets observations before taking logs.
+    // `copula_obj` optionally supplies dependence across locations.
     LogGamma(const Rcpp::RObject &dispersion, double constant, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Gamma(dispersion, true, false, copula_obj, "log"), added_constant(constant){};
-    LogGamma(const Rcpp::RObject &dispersion, double constant) : Gamma(dispersion, true, false, "log"), added_constant(constant){};
+    // Destroy the LogGamma object.
     ~LogGamma() = default;
 };
 
 
-const double LogGamma::inverse_link(const double x) const
+// Map link value `x` to a mean with the log inverse link.
+const double LogGamma::inverse_link(const double x, arma::uword) const
 {
   return std::exp(x);
 }
 
-const double LogGamma::link(const double x) const
+// Map mean `x` to the link scale with the log link.
+const double LogGamma::link(const double x, arma::uword) const
 {
   return std::log(x);
 }
 
-const double LogGamma::derivative_inverse_link(const double x) const
+// Evaluate the log inverse-link slope at link value `x`.
+const double LogGamma::derivative_inverse_link(const double x, arma::uword) const
 {
   return std::exp(x);
 }
 
 
-const double LogGamma::observation_trafo(const double x) const
+// Take the log of observed value `x` plus the configured offset for autoregression.
+const double LogGamma::observation_trafo(const double x, arma::uword) const
 {
   return std::log(x + added_constant);
-}
-
-const double LogGamma::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double LogGamma::derivative_link_trafo(const double x) const
-{
-  return 1.0;
 }
 
 
@@ -183,51 +192,44 @@ const double LogGamma::derivative_link_trafo(const double x) const
 
 class LinearGamma : public Gamma {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the gamma family with an identity link.
+    // Dispersion may be shared or vary by location or time.
+    // `copula_obj` optionally supplies dependence across locations.
     LinearGamma(const Rcpp::RObject &dispersion, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Gamma(dispersion, true, true, copula_obj, "identity"){};
-    LinearGamma(const Rcpp::RObject &dispersion) : Gamma(dispersion, true, true, "identity"){};
+    // Destroy the LinearGamma object.
     ~LinearGamma() = default;
 };
 
 
-const double LinearGamma::inverse_link(const double x) const
+// Map link value `x` to a mean with the identity inverse link.
+const double LinearGamma::inverse_link(const double x, arma::uword) const
 {
   return x;
 }
 
-const double LinearGamma::link(const double x) const
+// Map mean `x` to the link scale with the identity link.
+const double LinearGamma::link(const double x, arma::uword) const
 {
   return x;
 }
 
-const double LinearGamma::derivative_inverse_link(const double x) const
+// Evaluate the identity inverse-link slope at link value `x`.
+const double LinearGamma::derivative_inverse_link(const double x, arma::uword) const
 {
   return 1.0;
 }
 
 
-const double LinearGamma::observation_trafo(const double x) const
+// Use observed value `x` directly in autoregression.
+const double LinearGamma::observation_trafo(const double x, arma::uword) const
 {
   return x;
 }
-
-const double LinearGamma::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double LinearGamma::derivative_link_trafo(const double x) const
-{
-  return 1.0;
-}
-
-
 
 
 /*
@@ -238,51 +240,44 @@ const double LinearGamma::derivative_link_trafo(const double x) const
 
 class InverseGamma : public Gamma {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the gamma family with a reciprocal link.
+    // Dispersion may be shared or vary by location or time.
+    // `copula_obj` optionally supplies dependence across locations.
     InverseGamma(const Rcpp::RObject &dispersion, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : Gamma(dispersion, true, true, copula_obj, "inverse"){};
-    InverseGamma(const Rcpp::RObject &dispersion) : Gamma(dispersion, true, true, "inverse"){};
+    // Destroy the InverseGamma object.
     ~InverseGamma() = default;
 };
 
 
-const double InverseGamma::inverse_link(const double x) const
+// Map link value `x` to a mean with the reciprocal inverse link.
+const double InverseGamma::inverse_link(const double x, arma::uword) const
 {
   return 1.0 / x;
 }
 
-const double InverseGamma::link(const double x) const
+// Map mean `x` to the link scale with the reciprocal link.
+const double InverseGamma::link(const double x, arma::uword) const
 {
   return 1.0 / x;
 }
 
-const double InverseGamma::derivative_inverse_link(const double x) const
+// Evaluate the reciprocal inverse-link slope at link value `x`.
+const double InverseGamma::derivative_inverse_link(const double x, arma::uword) const
 {
   return -1.0 / (x * x);
 }
 
 
-const double InverseGamma::observation_trafo(const double x) const
+// Use the reciprocal of observed value `x` for autoregression.
+const double InverseGamma::observation_trafo(const double x, arma::uword) const
 {
   return 1.0 / x;
 }
-
-const double InverseGamma::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double InverseGamma::derivative_link_trafo(const double x) const
-{
-  return 1.0;
-}
-
-
 
 
 /*
@@ -290,7 +285,8 @@ const double InverseGamma::derivative_link_trafo(const double x) const
 */
 
 
-Gamma* Gamma::create(const Rcpp::List &family, Rcpp::S4& copula_obj)
+// `family` supplies the R family settings, and `copula_obj` supplies spatial dependence.
+Gamma* Gamma::create(const Rcpp::List &family, const Rcpp::Nullable<Rcpp::S4> &copula_obj)
 {
   std::string link = Rcpp::as<std::string>(family["link"]);
   Rcpp::RObject dispersion = family["dispersion"];
@@ -317,41 +313,3 @@ Gamma* Gamma::create(const Rcpp::List &family, Rcpp::S4& copula_obj)
     throw std::invalid_argument("The desired link is currently not yet implemented.");
   }
 }
-
-Gamma* Gamma::create(const Rcpp::List &family)
-{
-  std::string link = Rcpp::as<std::string>(family["link"]);
-  Rcpp::RObject dispersion = family["dispersion"];
-  if(link == "log")
-  {
-    double constant = 1.0;
-    if(family.containsElementNamed("const"))
-    {
-      Rcpp::NumericVector temp_const = family["const"];
-      constant = temp_const[0];
-    }
-    return new LogGamma(dispersion, constant);
-  } 
-  else if(link == "identity") 
-  {
-    return new LinearGamma(dispersion);
-  } 
-  else if(link == "inverse") 
-  {
-    return new InverseGamma(dispersion);
-  } 
-  else
-  {
-    throw std::invalid_argument("The desired link is currently not yet implemented.");
-  }
-}
-
-
-
-
-
-
-
-
-
-

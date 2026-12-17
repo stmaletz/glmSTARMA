@@ -22,14 +22,17 @@
 \arguments{
 \item{object}{A fitted \code{glmstarma} or \code{dglmstarma} object.}
 
-\item{type}{Type of residuals to compute. Options are \code{"response"} (raw residuals), \code{"pearson"}. See details.}
+\item{type}{Type of residuals to compute. Choose \code{"response"} (the default),
+\code{"pearson"}, or \code{"deviance"}.}
 
-\item{drop_init}{Logical; if \code{TRUE}, initial first \code{max_time_lag} columns of residuals are dropped.}
+\item{drop_init}{Logical. If \code{TRUE}, drop the first \code{max_time_lag} columns
+of the mean model.}
 
-\item{ignore_dispersion}{Logical; if \code{TRUE}, values are not scaled by the dispersion parameter}
+\item{ignore_dispersion}{Logical. Whether to omit the fitted dispersion when
+computing Pearson and deviance residuals.}
 }
 \value{
-A matrix of residuals.
+A matrix with one row per location and one column per retained time point.
 }
 \description{
 Compute residuals for fitted \code{glmstarma} and \code{dglmstarma} models.
@@ -39,9 +42,17 @@ The \code{type} argument specifies the type of residuals to compute:
 \itemize{
 \item \code{"response"}: Raw residuals, computed as the difference between observed and fitted values.
 \item \code{"pearson"}: Pearson residuals, defined as \deqn{r_i = \frac{y_i - \mu_i}{\sqrt{V(\mu_i)}}}, where \eqn{V(\mu_i)} is the variance function of the specified family.
-\item \code{"deviance"}: Deviance residuals, defined as \deqn{r_i = 2 \cdot (\ell(y_i; y_i) - \ell(y_i; \mu_i)),} i.e. the log-likelihood difference of a saturated model and the fitted model.
-If \code{ignore_dispersion} is set to \code{FALSE}, pearson and deviance residuals are scaled by the dispersion parameter(s).
+\item \code{"deviance"}: Deviance residuals, defined as
+\deqn{r_i = \mathrm{sign}(y_i - \mu_i) \sqrt{d(y_i, \mu_i)},}
+where \eqn{d(y_i, \mu_i)} is the unit deviance of the specified family.
 }
+
+For families with a multiplicative dispersion parameter \eqn{\phi_i},
+\code{ignore_dispersion = FALSE} divides Pearson and deviance residuals by
+\eqn{\sqrt{\phi_i}}. For negative binomial models, this setting uses the
+negative binomial variance and deviance at the fitted dispersion. The default
+\code{ignore_dispersion = TRUE} uses the corresponding Poisson quantities.
+When initial columns are retained and dispersion values cover only the fitted time window, the initial columns use dispersion 1.
 }
 \examples{
 \donttest{
@@ -53,14 +64,14 @@ W_hungary <- dat$W_hungary
 model_autoregressive <- list(past_obs = rep(1, 7))
 fit <- glmstarma(chickenpox, model_autoregressive, W_hungary, family = vpoisson("log"),
                  covariates = list(population = population_hungary))
-residuals(fit)
+residuals(fit, type = "deviance")
 
 mean_model <- list(past_obs = rep(1, 7))
 dispersion_model <- list(past_obs = 1)
-fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"),
+fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary))
-residuals(fit2)
+                   covariates_mean = list(population = population_hungary))
+residuals(fit2, type = "deviance", ignore_dispersion = FALSE)
 }
 }

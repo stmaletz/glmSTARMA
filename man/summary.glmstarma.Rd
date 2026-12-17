@@ -50,5 +50,5 @@ summary(fit)
 }
 }
 \seealso{
-\link{glmstarma}, \link{logLik}, \link{AIC}, \link{BIC}, \link{QIC}, \link{logLik.glmstarma}, \link{AIC.glmstarma}, \link{BIC.glmstarma}
+\link{glmstarma}, \link{logLik}, \link{AIC}, \link{BIC}, \link{QIC}, \link{information_criteria}
 }

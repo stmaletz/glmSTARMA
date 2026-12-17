@@ -63,10 +63,10 @@ if(requireNamespace("Matrix")){
                   wlist = W_directed, wlist_past_mean = W_directed,
                   covariates = covariates, family = vnormal())
 
- fit2 <- dglmstarma(SST, mean_model = list(past_obs = 4, past_mean = 4), 
-                   dispersion_model = list(past_obs = 4),
-                   wlist = W_directed, mean_covariates = covariates, 
-                   dispersion_covariates = covariates, mean_family = vnormal())
+ fit2 <- dglmstarma(SST, model_mean = list(past_obs = 4, past_mean = 4),
+                   model_dispersion = list(past_obs = 4),
+                   wlist = W_directed, covariates_mean = covariates,
+                   covariates_dispersion = covariates, family = vnormal())
 }
 }
 }

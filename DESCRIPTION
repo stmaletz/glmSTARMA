@@ -2,7 +2,6 @@ Package: glmSTARMA
 Type: Package
 Title: (Double) Generalized Linear Models for Spatio-Temporal Data
 Version: 1.2.0
-Date: 2026-08-11
 Author: Steffen Maletz [aut, cre] (<https://orcid.org/0009-0004-4851-0947>),
   Konstantinos Fokianos [aut] (<https://orcid.org/0000-0002-0051-711X>),
   Roland Fried [aut] (<https://orcid.org/0000-0002-9830-9713>),
@@ -15,7 +14,7 @@ Authors@R: c(person("Steffen", "Maletz", email = "maletz@statistik.tu-dortmund.d
 Description: Fit spatio-temporal models within a (double) generalized linear modelling framework. The package includes functions for estimation, simulation and inference.
 URL: https://github.com/stmaletz/glmSTARMA
 BugReports: https://github.com/stmaletz/glmSTARMA/issues
-Imports: Rcpp (>= 1.0.10), copula, nloptr (>= 1.2.0)
+Imports: Rcpp (>= 1.0.10), copula, grDevices, graphics, nloptr (>= 1.2.0), stats
 LinkingTo: Rcpp, RcppArmadillo, roptim, nloptr (>= 1.2.0)
 Suggests: Matrix, testthat, spdep, withr
 Depends: R (>= 4.5.0)
