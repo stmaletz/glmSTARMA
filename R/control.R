@@ -176,6 +176,7 @@ glmstarma_sim.control <- function(return_burn_in = FALSE, init_link = "parameter
 #' @param lmm Integer. Limited-memory BFGS parameter. See details.
 #' @param factr Numeric. Factor for controlling the convergence tolerance. See details.
 #' @param pgtol Numeric. Tolerance for projected gradient convergence. See details.
+#' @param fisher_scaling Logical. Scale the coefficients using the expected Fisher information at the starting values. Applies to \code{method = "optim"} with positive \code{fnscale}. Defaults to \code{FALSE}.
 #' @return A named list of control parameters
 #' @details This function is called internally in \code{glmstarma} to validate control parameters in the \code{control} argument.
 #'
@@ -184,6 +185,8 @@ glmstarma_sim.control <- function(return_burn_in = FALSE, init_link = "parameter
 #' Some of these arguments are not used by all optimization methods. 
 #'
 #' The \code{optim} method uses the L-BFGS-B algorithm when non-negative parameters are required, otherwise the BFGS algorithm is used. Stationarity constraints cannot be applied when using \code{optim}.
+#' With \code{fisher_scaling = TRUE}, BFGS uses a Cholesky factor of the information matrix when suitable and falls back to its diagonal. L-BFGS-B uses the diagonal to preserve coefficient bounds. If the diagonal cannot be used for scaling, the default coefficient scale applies.
+#'
 #' Only if \code{method = "nloptr"} stationarity constraints are supported, and the specified \code{constrain_method} is applied. For optimization we use the SLSQP routine. The constraints implied by \code{constrain_method} are given by:
 #' * \code{"sum_of_absolutes"}: \deqn{\sum_{i = 1}^q\sum_{\ell = 0}^{a_i} | \alpha_{i\ell} | + \sum_{j = 1}^r \sum_{\ell = 0}^{b_j} | \beta_{j\ell} | \leq 1}
 #' * \code{"absolute_sum"}: \deqn{\left|\sum_{i = 1}^q\sum_{\ell = 0}^{a_i}  \alpha_{i\ell}  + \sum_{j = 1}^r \sum_{\ell = 0}^{b_j}  \beta_{j\ell} \right| \leq 1}
@@ -210,8 +213,10 @@ glmstarma_sim.control <- function(return_burn_in = FALSE, init_link = "parameter
 #' @export
 glmstarma.control <- function(parameter_init = "zero", init_link = "first_obs", dispersion_est_type = "deviance", use_sparsity = TRUE, sparsity_threshold = 2 / 3, 
                                 method = "nloptr", constrained = TRUE, constraint_tol = 1e-8, constrain_method = "sum_of_absolutes", gradtol = sqrt(.Machine$double.eps), changetol = sqrt(.Machine$double.eps),
-                                trace = 0L, fnscale = 1.0, maxit = 10000L, abstol = -Inf, reltol = sqrt(.Machine$double.eps), lmm = 5, factr = 1e7, pgtol = 0.0){
-    check_logical_controls(use_sparsity = use_sparsity, constrained = constrained)
+                                trace = 0L, fnscale = 1.0, maxit = 10000L, abstol = -Inf, reltol = sqrt(.Machine$double.eps), lmm = 5, factr = 1e7, pgtol = 0.0,
+                                fisher_scaling = FALSE){
+    check_logical_controls(use_sparsity = use_sparsity, constrained = constrained,
+                           fisher_scaling = fisher_scaling)
     check_optimizer_controls(maxit, trace, lmm, abstol, sparsity_threshold = sparsity_threshold,
                              constraint_tol = constraint_tol, gradtol = gradtol, changetol = changetol,
                              fnscale = fnscale, reltol = reltol, factr = factr, pgtol = pgtol)
@@ -235,7 +240,8 @@ glmstarma.control <- function(parameter_init = "zero", init_link = "first_obs", 
                 method = method, trace = trace, gradtol = gradtol, 
                 changetol = changetol, fnscale = fnscale, maxit = maxit, 
                 abstol = abstol, reltol = reltol, lmm = lmm, factr = factr, 
-                pgtol = pgtol, dispersion_est_type = dispersion_est_type))
+                pgtol = pgtol, dispersion_est_type = dispersion_est_type,
+                fisher_scaling = fisher_scaling))
 }
 
 
@@ -295,6 +301,7 @@ glmstarma.control <- function(parameter_init = "zero", init_link = "first_obs", 
 #' @param lmm Integer. Limited-memory BFGS parameter. See details.
 #' @param factr Numeric. Factor for controlling the convergence tolerance. See details.
 #' @param pgtol Numeric. Tolerance for projected gradient convergence. See details.
+#' @param fisher_scaling Logical. Scale the coefficients using the expected Fisher information at the start of each mean or dispersion optimization. Applies to \code{method = "optim"} with positive \code{fnscale}. Defaults to \code{FALSE}.
 #' @return A named list of control parameters
 #' @details This function is called internally in \code{dglmstarma} to validate control parameters in the \code{control} argument.
 #'
@@ -307,6 +314,8 @@ glmstarma.control <- function(parameter_init = "zero", init_link = "first_obs", 
 #' Rounds that update only one component also count toward \code{max_fits}. When a fit is reused, its estimates and log-likelihood are carried forward, with zero optimizer evaluations and missing starting values for that round.
 #'
 #' The \code{optim} method uses the L-BFGS-B algorithm when non-negative parameters are required, otherwise the BFGS algorithm is used. Stability constraints cannot be applied when using \code{optim}.
+#' See \code{\link{glmstarma.control}} for how Fisher information is used to scale coefficients in BFGS and L-BFGS-B.
+#'
 #' Only if \code{method = "nloptr"} stability constraints are supported, and the specified \code{constrain_method} is applied. For optimization we use the SLSQP routine. The constraints implied by \code{constrain_method} are given by:
 #' * \code{"sum_of_absolutes"}: \deqn{\sum_{i = 1}^q\sum_{\ell = 0}^{a_i} | \alpha_{i\ell} | + \sum_{j = 1}^r \sum_{\ell = 0}^{b_j} | \beta_{j\ell} | \leq 1}
 #' * \code{"absolute_sum"}: \deqn{\left|\sum_{i = 1}^q\sum_{\ell = 0}^{a_i}  \alpha_{i\ell}  + \sum_{j = 1}^r \sum_{\ell = 0}^{b_j}  \beta_{j\ell} \right| \leq 1}
@@ -344,13 +353,15 @@ dglmstarma.control <- function(dispersion_constant = 1, parameter_init = "zero",
                                 lower_dispersion = 1e-7, upper_dispersion = 1e6, drop_max_mean_lag = TRUE, previous_param_as_start = FALSE,
                                 method = "nloptr", constrained_mean = TRUE, constrained_dispersion = TRUE, constraint_tol = 1e-8,
                                 constrain_method_mean = "sum_of_absolutes", constrain_method_dispersion = "sum_of_absolutes", gradtol = sqrt(.Machine$double.eps), changetol = sqrt(.Machine$double.eps),
-                                trace = 0L, fnscale = 1.0, maxit = 10000L, abstol = -Inf, reltol = sqrt(.Machine$double.eps), lmm = 5, factr = 1e7, pgtol = 0.0)
+                                trace = 0L, fnscale = 1.0, maxit = 10000L, abstol = -Inf, reltol = sqrt(.Machine$double.eps), lmm = 5, factr = 1e7, pgtol = 0.0,
+                                fisher_scaling = FALSE)
 {
     check_logical_controls(use_sparsity = use_sparsity, use_backtracking = use_backtracking,
                            print_progress = print_progress, print_warnings = print_warnings,
                            use_fast_if_const_dispersion = use_fast_if_const_dispersion,
                            drop_max_mean_lag = drop_max_mean_lag, previous_param_as_start = previous_param_as_start,
-                           constrained_mean = constrained_mean, constrained_dispersion = constrained_dispersion)
+                           constrained_mean = constrained_mean, constrained_dispersion = constrained_dispersion,
+                           fisher_scaling = fisher_scaling)
     check_optimizer_controls(maxit, trace, lmm, abstol, sparsity_threshold = sparsity_threshold,
                              constraint_tol = constraint_tol, gradtol = gradtol, changetol = changetol,
                              fnscale = fnscale, reltol = reltol, factr = factr, pgtol = pgtol,
@@ -396,5 +407,5 @@ dglmstarma.control <- function(dispersion_constant = 1, parameter_init = "zero",
                                 init_link = init_link, init_dispersion = init_dispersion, print_progress = print_progress, print_warnings = print_warnings, convergence_threshold = convergence_threshold, max_fits = max_fits, use_fast_if_const_dispersion = use_fast_if_const_dispersion,
                                 lower_dispersion = lower_dispersion, upper_dispersion = upper_dispersion, drop_max_mean_lag = drop_max_mean_lag, previous_param_as_start = previous_param_as_start, method = method, constrained_mean = constrained_mean, constrained_dispersion = constrained_dispersion, constraint_tol = constraint_tol,
                                 constrain_method_mean = constrain_method_mean, constrain_method_dispersion = constrain_method_dispersion, gradtol = gradtol, changetol = changetol, trace = trace, fnscale = fnscale, maxit = maxit, abstol = abstol,
-                                reltol = reltol, lmm = lmm, factr = factr, pgtol = pgtol))
+                                reltol = reltol, lmm = lmm, factr = factr, pgtol = pgtol, fisher_scaling = fisher_scaling))
 }

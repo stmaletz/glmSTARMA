@@ -9,6 +9,7 @@
 
 ## New features
 
+- Added optional Fisher-information scaling for `method = "optim"` via `fisher_scaling` in `glmstarma.control()` and `dglmstarma.control()`.
 - Simulation results now have `print()`, `summary()`, and `plot()` methods, as well as accessors for their data and model settings.
 - `generateW()` returns a `generateW` object with `print()`, `summary()`, and `plot()` methods. Spatially constant covariates gain a `plot()` method, and printing of spatially or temporally constant covariates is clearer.
 
