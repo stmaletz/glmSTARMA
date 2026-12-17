@@ -239,6 +239,7 @@ class Design
     //   - W_ma, orders and family describe the coefficient-weighted recursion.
     // Result and effects
     //   - Adds lagged derivative contributions to deriv in place.
+    /*
     static void update_derivative_extern(arma::mat &deriv, const Orders * orders, Neighborhood * W_ma, const Family * family, const unsigned int &dim, const arma::mat &link_vals)
     {
         if(orders->n_param_ma > 0)
@@ -278,6 +279,7 @@ class Design
             }
         }
     };
+    */
     // Destroy the Design object.
     ~Design() = default;
 };

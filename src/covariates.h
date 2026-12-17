@@ -21,12 +21,16 @@ class Covariate{
     bool is_time_constant;
     arma::mat values;
     // Construct an empty covariate.
+    /*
     Covariate() {};
+    */
     // Set the burn-in length and indicate whether the covariate varies over time.
+    /*
     Covariate(int burn_in, bool is_time_constant) {
         this->burn_in = burn_in;
         this->is_time_constant = is_time_constant;
     };
+    */
     // Store `covariate_values` with a `burn_in` length and a time-constant flag.
     Covariate(arma::mat covariate_values, int burn_in, bool is_time_constant)
         : burn_in(burn_in), is_time_constant(is_time_constant), values(std::move(covariate_values)) {}
@@ -37,7 +41,9 @@ class Covariate{
     // Append new time points from `vals`.
     virtual void append_values(arma::mat vals) = 0;
     // Remove the most recent `to_delete` time points.
+    /*
     virtual void delete_last_values(int to_delete) = 0;
+    */
 };
 
 /*
@@ -61,7 +67,9 @@ class TimeConstantCovariate : public Covariate {
     // Ignore `vals` because a time-constant covariate has no time series to extend.
     void append_values(arma::mat vals){};
     // Ignore `to_delete` because the covariate stores only time-constant values.
+    /*
     void delete_last_values(int to_delete){};
+    */
 };
 
 /*
@@ -97,9 +105,11 @@ class SpatialConstantCovariate : public Covariate {
         values = arma::join_cols(values, vals);
     }
     // Remove the last `to_delete` time points from the shared series.
+    /*
     void delete_last_values(int to_delete){
         values = values.head_rows(values.n_elem - to_delete);
     }
+    */
 };
 
 /*
@@ -130,9 +140,11 @@ class DefaultCovariate : public Covariate {
         values = arma::join_rows(values, vals);
     }
     // Remove the last `to_delete` time columns.
+    /*
     void delete_last_values(int to_delete){
         values = values.head_cols(values.n_cols - to_delete);
     }
+    */
 };
 
 // End of Covariate Classes
@@ -152,7 +164,9 @@ class CovariateList {
     unsigned int n_covariates;
     std::vector<std::string> covariate_names;
     CovariateList(const Rcpp::List &covariates, const unsigned int &n_obs, const unsigned int &dim, const int &burn_in, const unsigned int &time_offset);
+    /*
     CovariateList(const unsigned int &n_obs, const unsigned int &dim);
+    */
     arma::vec get_values_at(const int &k, const int &t) const;
     // Report whether any covariate varies over time.
     bool has_time_variant_covariates() const {
@@ -175,11 +189,17 @@ class CovariateList {
         }
         n_obs += other.n_obs;
     }
+    /*
     void delete_last_covariates(unsigned int &to_delete);
+    */
+    /*
     void add_covariate(std::unique_ptr<Covariate> cov);
+    */
     void fill_design_matrix(arma::subview<double> destination, const arma::umat &orders,
                             const Neighborhood &weights) const;
+    /*
     arma::mat create_design_matrix(const arma::uvec &covariate_indices, const arma::umat &orders, Neighborhood * W_covariates) const;
+    */
 };
 
 

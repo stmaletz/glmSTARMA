@@ -46,6 +46,10 @@ class optim_model : public Functor
     double infeasible_value = 0.0;
     std::exception_ptr callback_error;
 
+    arma::mat fisher_transform;
+    arma::vec fisher_origin;
+    arma::vec parameter_buffer;
+
     // Bind the optimization callbacks to the model data and working design.
     // `ts` supplies observations, `model_orders` selects terms, and `fam` and `W_ma` define the
     // feedback recursion.
@@ -146,10 +150,11 @@ class optim_model : public Functor
     //
     // Result and effects
     //   - Stores a penalty on the scale of the starting objective.
-    void set_infeasible_value(const arma::vec &start)
+    //   - Also stores expected Fisher information when requested by optim::fit().
+    void set_infeasible_value(const arma::vec &start, bool compute_information = false)
     {
         const double initial_value = -Model::log_likelihood(start, score, information, ts_vec, design,
-                                                           orders, W_ma, family, false, false, n_obs);
+                                                           orders, W_ma, family, false, compute_information, n_obs);
         if (!std::isfinite(initial_value)) {
             Rcpp::stop("Starting parameters give a non-finite log-likelihood for the '%s' family.",
                        family->family_in_R.c_str());
@@ -160,6 +165,24 @@ class optim_model : public Functor
         if (!std::isfinite(infeasible_value)) {
             infeasible_value = std::numeric_limits<double>::max();
         }
+    }
+
+    // Purpose
+    //   Convert an optimizer coordinate vector to model coefficients.
+    //
+    // Called by
+    //   - The objective and gradient callbacks, and optim::fit() for the final estimate.
+    //
+    // Result and effects
+    //   - Returns x directly when the dense transform is disabled. Otherwise, returns
+    //     the transformed coefficients in a buffer reused across callback evaluations.
+    const arma::vec &model_parameters(const arma::vec &x)
+    {
+        if (fisher_transform.is_empty()) {
+            return x;
+        }
+        parameter_buffer = fisher_origin + fisher_transform * x;
+        return parameter_buffer;
     }
 
     // Purpose
@@ -185,14 +208,15 @@ class optim_model : public Functor
     //   - roptim during an optim::fit() call.
     //
     // Inputs and requirements
-    //   - x holds the current trial coefficients.
+    //   - x holds the current trial in optimizer coordinates.
     //
     // Result and effects
     //   - Returns a minimization value and records any C++ exception for the fit to rethrow.
     double operator()(const arma::vec &x) override {
         if (!callback_error) {
             try {
-                return minimization_value(Model::log_likelihood(x, score, information, ts_vec, design,
+                const arma::vec &parameters = model_parameters(x);
+                return minimization_value(Model::log_likelihood(parameters, score, information, ts_vec, design,
                                                                 orders, W_ma, family, false, false, n_obs));
             } catch (...) {
                 callback_error = std::current_exception();
@@ -209,17 +233,22 @@ class optim_model : public Functor
     //   - roptim while evaluating an optim trial.
     //
     // Inputs and requirements
-    //   - x holds the current trial coefficients. gr is the output buffer.
+    //   - x holds the current trial in optimizer coordinates. gr is the output buffer.
     //
     // Result and effects
-    //   - Stores the negative score in gr, or zeros when the trial cannot be evaluated.
+    //   - Stores the derivative with respect to x in gr, or zeros when the trial cannot be evaluated.
     void Gradient(const arma::vec &x, arma::vec &gr) override {
         if (!callback_error) {
             try {
-                const double likelihood = Model::log_likelihood(x, gr, information, ts_vec, design,
+                const arma::vec &parameters = model_parameters(x);
+                const double likelihood = Model::log_likelihood(parameters, gr, information, ts_vec, design,
                                                                 orders, W_ma, family, true, false, n_obs);
                 if (std::isfinite(likelihood)) {
                     gr = -gr;
+                    // The chain rule maps the negative score to the scaled coordinates.
+                    if (!fisher_transform.is_empty()) {
+                        gr = fisher_transform.t() * gr;
+                    }
                     return;
                 }
             } catch (...) {
@@ -227,22 +256,6 @@ class optim_model : public Functor
             }
         }
         gr.zeros();
-    }
-
-    // Purpose
-    //   Write the information-based curvature for the optim interface.
-    //
-    // Called by
-    //   - roptim when its functor interface requests curvature.
-    //
-    // Inputs and requirements
-    //   - x holds the current trial coefficients. he is the output buffer.
-    //
-    // Result and effects
-    //   - Refreshes the fitted derivatives and writes the negative information matrix to he.
-    void Hessian(const arma::vec &x, arma::mat &he) override {
-        Model::log_likelihood(x, score, he, ts_vec, design, orders, W_ma, family, true, true, n_obs);
-        he = -he;
     }
 };
 
@@ -608,11 +621,67 @@ class nloptr : public FittingObject {
 class optim : public FittingObject {
     Roptim<optim_model> opt;
     optim_model to_optimize;
+    const bool fisher_scaling;
+
+    // Purpose
+    //   Use the expected information at the feasible start to scale the optimizer's steps.
+    //
+    // Called by
+    //   - fit() after computing the initial information for the current model component.
+    //
+    // Inputs and requirements
+    //   - start holds feasible model coefficients and the objective has positive fnscale.
+    //
+    // Result and effects
+    //   - For BFGS, stores the affine transform and sets start to zero in its coordinates.
+    //   - For bounded fits or when the dense transform fails, sets roptim's diagonal scale
+    //     when usable. Otherwise, roptim uses its default unit scale.
+    void scale_parameters(arma::vec &start)
+    {
+        // A DGLM can reuse this optimizer at different starts and dispersions.
+        to_optimize.fisher_transform.reset();
+        to_optimize.fisher_origin.reset();
+        opt.control.parscale.reset();
+
+        const auto &information = to_optimize.information;
+        const double objective_scale = std::sqrt(opt.control.fnscale);
+        arma::mat upper;
+        // The information is symmetric up to rounding in the weighted products.
+        if (!to_optimize.family->only_positive_parameters && information.is_finite() &&
+            arma::chol(upper, arma::symmatu(information)) &&
+            arma::rcond(arma::trimatu(upper)) > std::sqrt(std::numeric_limits<double>::epsilon())) {
+            // With information = U^T U, solve U * transform = sqrt(fnscale) * I.
+            // This makes the starting expected curvature of the scaled objective the identity.
+            arma::mat transform;
+            if (arma::solve(transform, arma::trimatu(upper),
+                            objective_scale * arma::eye(upper.n_rows, upper.n_cols), arma::solve_opts::no_approx) &&
+                transform.is_finite() && arma::all(transform.diag() > 0.0)) {
+                to_optimize.fisher_transform = std::move(transform);
+                to_optimize.fisher_origin = start;
+                start.zeros();
+                return;
+            }
+        }
+
+        const arma::vec diagonal = information.diag();
+        if (diagonal.is_finite() && arma::all(diagonal > 0.0)) {
+            arma::vec parscale = objective_scale / arma::sqrt(diagonal);
+            if (parscale.is_finite() && arma::all(parscale > 0.0) &&
+                arma::vec(start / parscale).is_finite()) {
+                opt.control.parscale = std::move(parscale);
+            }
+        }
+    }
+
     public:
     // Configure R's optim for observations `ts` and the supplied model state.
     // `model_orders`, `design`, `fam`, and `W_ma` define the objective. `control` sets the
     // algorithm and stopping criteria.
-    optim(const arma::mat &ts, const Orders * model_orders, Design * design, Family * fam, Neighborhood * W_ma, const Rcpp::List control) : FittingObject("optim", fam->only_positive_parameters ? "L-BFGS-B" : "BFGS"), to_optimize(ts, model_orders, design, fam, W_ma, Rf_isString(control["parameter_init"]))
+    optim(const arma::mat &ts, const Orders *model_orders, Design *design, Family *fam,
+          Neighborhood *W_ma, const Rcpp::List control)
+        : FittingObject("optim", fam->only_positive_parameters ? "L-BFGS-B" : "BFGS"),
+          to_optimize(ts, model_orders, design, fam, W_ma, Rf_isString(control["parameter_init"])),
+          fisher_scaling(control.containsElementNamed("fisher_scaling") && Rcpp::as<bool>(control["fisher_scaling"]))
     {
         if(fam->only_positive_parameters)
         {
@@ -655,13 +724,19 @@ class optim : public FittingObject {
     {
         to_optimize.n_obs = n_obs;
         to_optimize.prepare_start(start_value);
-        to_optimize.set_infeasible_value(start_value);
-        start_vector = arma::vec(start_value);
-        arma::vec start(start_value);
-
+        const bool use_fisher_scaling = fisher_scaling && opt.control.fnscale > 0.0;
         auto start_time = std::chrono::high_resolution_clock::now();
+        to_optimize.set_infeasible_value(start_value, use_fisher_scaling);
+        start_vector = start_value;
+        if (use_fisher_scaling) {
+            scale_parameters(start_value);
+        } else {
+            // With scaling disabled, continue timing just the optimizer call.
+            start_time = std::chrono::high_resolution_clock::now();
+        }
+
         to_optimize.callback_error = nullptr;
-        opt.minimize(to_optimize, start);
+        opt.minimize(to_optimize, start_value);
         if (to_optimize.callback_error) {
             std::rethrow_exception(to_optimize.callback_error);
         }
@@ -675,9 +750,12 @@ class optim : public FittingObject {
         message = opt.message();
         fcounter = opt.fncount();
         grcounter = opt.grcount();
-        info_counter = 0;
+        info_counter = use_fisher_scaling ? 1 : 0;
 
         arma::vec estimate = opt.par();
+        if (!to_optimize.fisher_transform.is_empty()) {
+            estimate = to_optimize.model_parameters(estimate);
+        }
         to_optimize.check_result(estimate);
         return estimate;
     };
