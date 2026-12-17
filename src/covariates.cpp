@@ -102,10 +102,12 @@ CovariateList::CovariateList(const Rcpp::List &covariates, const unsigned int &n
     Details:
     This constructor initializes an empty CovariateList with specified number of observations and dimensions.
 */
+/*
 CovariateList::CovariateList(const unsigned int &n_obs, const unsigned int &dim) : n_obs(n_obs), dim(dim), burn_in(0), n_covariates(0)
 {
     time_variant_covariates = arma::uvec();
 }
+*/
 
 /*
     Function to add a single Covariate to the CovariateList
@@ -116,6 +118,7 @@ CovariateList::CovariateList(const unsigned int &n_obs, const unsigned int &dim)
     Details:
     This function appends the provided Covariate object to the list of covariates and updates the count of covariates.
 */
+/*
 void CovariateList::add_covariate(std::unique_ptr<Covariate> cov)
 {
     const bool is_time_constant = cov->is_time_constant;
@@ -126,6 +129,7 @@ void CovariateList::add_covariate(std::unique_ptr<Covariate> cov)
         time_variant_covariates(n_covariates - 1) = 1;
     }
 }
+*/
 
 
 
@@ -145,6 +149,7 @@ arma::vec CovariateList::get_values_at(const int &k, const int &t) const {
 /*
     Function to delete the last 'to_delete' covariates from the CovariateList
 */
+/*
 void CovariateList::delete_last_covariates(unsigned int &to_delete) {
     for (unsigned int i = 0; i < to_delete; i++) {
         list_of_covariates.pop_back();
@@ -152,6 +157,7 @@ void CovariateList::delete_last_covariates(unsigned int &to_delete) {
     n_covariates -= to_delete;
     time_variant_covariates = time_variant_covariates.head(n_covariates);
 }
+*/
 
 // Purpose
 //   Populate the fixed covariate block for the effective fit window.
@@ -205,6 +211,7 @@ void CovariateList::fill_design_matrix(arma::subview<double> destination, const 
     * orders: Orders of the covariates as matrix. Same number of columns as the length of covariate_indices
     * W_covariates: Pointer to Neighborhood object containing the spatial weights for covariates
 */
+/*
 arma::mat CovariateList::create_design_matrix(const arma::uvec &covariate_indices, const arma::umat &orders, Neighborhood * W_covariates) const
 {
     const arma::uword n_params = arma::accu(orders);
@@ -235,6 +242,7 @@ arma::mat CovariateList::create_design_matrix(const arma::uvec &covariate_indice
     }
     return design_matrix;
 }
+*/
 
 
 

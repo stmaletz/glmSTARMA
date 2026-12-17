@@ -103,6 +103,7 @@ class Orders
     //   - Reserved for a future package extension that adds covariates to existing orders.
     // Inputs and requirements
     //   - orders_to_add gives the number of active spatial orders per additional covariate.
+    /*
     void add_covariate_orders(arma::uvec &orders_to_add, arma::uvec &external_to_add){
         arma::umat cov_orders_to_add(orders_to_add.max(), orders_to_add.n_elem);
         for(unsigned int k = 0; k < orders_to_add.n_elem; k++){
@@ -117,7 +118,9 @@ class Orders
         n_param_cov = arma::accu(covariate_orders);
         n_param += arma::accu(orders_to_add);
     }
+    */
     // Copy the model structure and counts from `to_clone`.
+    /*
     Orders(Orders* to_clone) : intercepts_equal(to_clone->intercepts_equal),
                                autoregressive_orders(to_clone->autoregressive_orders),
                                which_autoregressive_orders(to_clone->which_autoregressive_orders),
@@ -136,10 +139,13 @@ class Orders
                                n_param_cov(to_clone->n_param_cov),
                                n_param(to_clone->n_param),
                                n_obs_effective(to_clone->n_obs_effective) {};
+    */
     // Return a heap-allocated copy of the model orders.
+    /*
     Orders* clone(){
         return new Orders(*this);
     }
+    */
     // Destroy the Orders object.
     ~Orders() = default;
 };

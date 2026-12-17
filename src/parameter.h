@@ -52,22 +52,28 @@ class Parameter
         }
     }
     // Store the coefficient vector `param` for later unpacking.
+    /*
     Parameter(const arma::vec &param) : param_vector(param) {};
+    */
     // Copy both parameter representations from `to_clone`.
+    /*
     Parameter(Parameter* to_clone) : param_vector(to_clone->param_vector),
                                      intercept(to_clone->intercept),
                                      ar_params(to_clone->ar_params),
                                      ma_params(to_clone->ma_params),
                                      cov_params(to_clone->cov_params) {};
+    */
     // Destroy the Parameter object.
     ~Parameter() = default;
     // Purpose
     //   Append coefficients to the stored native vector.
     // Intended use
     //   - Reserved for a future package extension that adds parameter blocks.
+    /*
     void add_parameters(const arma::vec &params_to_add){
         param_vector = arma::join_vert(param_vector, params_to_add);
     };
+    */
     // Purpose
     //   Pack active coefficient blocks into the native storage order.
     // Called by
@@ -89,9 +95,11 @@ class Parameter
         }
     };
     // Return a heap-allocated copy of the stored parameters.
+    /*
     Parameter* clone(){
         return new Parameter(*this);
     };
+    */
     // Return the intercept and coefficient matrices as an R list.
     Rcpp::List return_param_list()
     {
