@@ -126,9 +126,11 @@ class SparseNeighborhood : public Neighborhood {
         {
             // dgCMatrix is an S4 object
             Rcpp::S4 mat(obj);
+            /*
             if (!mat.is("dgCMatrix")) {
                 Rcpp::stop("Sparse matrices must be of class 'dgCMatrix'.");
             }
+            */
             return Rcpp::as<arma::sp_mat>(mat);
         }
         // Otherwise the matrix is dense

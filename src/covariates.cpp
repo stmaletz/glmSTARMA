@@ -33,12 +33,14 @@ CovariateList::CovariateList(const Rcpp::List &covariates, const unsigned int &n
         const arma::uword required_obs = static_cast<arma::uword>(time_offset) + n_obs;
         Rcpp::CharacterVector covariate_names_cv = covariates.names();
         covariate_names = Rcpp::as<std::vector<std::string>>(covariate_names_cv);
+        /*
         if(covariate_names.size() == 0){
             covariate_names.resize(n_covariates);
             for(unsigned int i = 0; i < n_covariates; i++){
                 covariate_names[i] = "X" + std::to_string(i + 1);
             }
         }
+        */
         arma::vec temp(n_covariates); // For finding time-constant covariates
         for(unsigned int i = 0; i < n_covariates; i++){
             Rcpp::RObject cov_temp = covariates[i];
