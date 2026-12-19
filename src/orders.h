@@ -1,14 +1,16 @@
-/* 
+/*
 -----------------------------------------------------------------------------
     File: orders.h
-    Purpose: Declarations for Orders class, to store model orders
+    Purpose: Define active spatial orders, temporal lags and coefficient indices
     Author: Steffen Maletz
-    Last modified: 2025-12-07
+    Last modified: 2026-12-17
 -----------------------------------------------------------------------------
 */
 
 #ifndef ORDERS_H
 #define ORDERS_H
+
+#include <vector>
 
 class Orders
 {
@@ -21,6 +23,7 @@ class Orders
     arma::uvec ar_time_lags;
     arma::umat moving_average_orders;
     arma::uvec which_moving_average_orders;
+    std::vector<arma::uvec> active_ma_spatial_orders;
     arma::uvec ma_time_lags;
     arma::umat covariate_orders;
     arma::uvec which_covariate_orders;
@@ -35,6 +38,14 @@ class Orders
     unsigned int n_param;
     unsigned int n_obs_effective;
                                                                                 
+    // Purpose
+    //   Record active model terms, lag lengths and the coefficient layout.
+    // Called by
+    //   - The native fit, forecast and simulation entry points for each model component.
+    // Inputs and requirements
+    //   - model_definition is normalized on the R side. dim and obs refer to this component's data.
+    // Result and effects
+    //   - Stores the lag windows and indices used by the design and coefficient conversion.
     Orders(const Rcpp::List &model_definition, const unsigned int &dim, const unsigned int &obs)
     {
         Rcpp::CharacterVector intercept_definition = model_definition["intercept"];
@@ -54,8 +65,9 @@ class Orders
             ar_time_lags = Rcpp::as<arma::uvec>( ar_lags );
             which_autoregressive_orders = arma::find(autoregressive_orders != 0);
             max_time_lag = ar_time_lags.max();
-            n_param_ar = arma::accu(autoregressive_orders);
-            n_param += n_param_ar;
+            const arma::uword count = arma::accu(autoregressive_orders);
+            n_param = checked_dimension_sum(n_param, count, "Number of model parameters");
+            n_param_ar = count;
         } 
 
         if(model_definition.containsElementNamed("past_mean")){
@@ -64,21 +76,34 @@ class Orders
             moving_average_orders = Rcpp::as<arma::umat>( ma_orders );
             ma_time_lags = Rcpp::as<arma::uvec>( ma_lags );
             which_moving_average_orders = arma::find(moving_average_orders != 0);
+            active_ma_spatial_orders.reserve(moving_average_orders.n_cols);
+            for (arma::uword lag = 0; lag < moving_average_orders.n_cols; ++lag) {
+                active_ma_spatial_orders.emplace_back(arma::find(moving_average_orders.col(lag)));
+            }
             max_ma_lag = ma_time_lags.max();
             max_time_lag = max_ma_lag < max_time_lag ? max_time_lag : max_ma_lag;
-            n_param_ma = arma::accu(moving_average_orders);
-            n_param += n_param_ma;
+            const arma::uword count = arma::accu(moving_average_orders);
+            n_param = checked_dimension_sum(n_param, count, "Number of model parameters");
+            n_param_ma = count;
         }
 
         if(model_definition.containsElementNamed("covariates")){
             Rcpp::IntegerMatrix cov_orders = model_definition["covariates"];
             covariate_orders = Rcpp::as<arma::umat>( cov_orders );
             which_covariate_orders = arma::find(covariate_orders != 0);
-            n_param_cov = arma::accu(covariate_orders);
-            n_param += n_param_cov;
+            const arma::uword count = arma::accu(covariate_orders);
+            n_param = checked_dimension_sum(n_param, count, "Number of model parameters");
+            n_param_cov = count;
         }
         n_obs_effective = obs - max_time_lag;
     };
+    // Purpose
+    //   Extend the covariate order matrix and update coefficient counts.
+    // Intended use
+    //   - Reserved for a future package extension that adds covariates to existing orders.
+    // Inputs and requirements
+    //   - orders_to_add gives the number of active spatial orders per additional covariate.
+    /*
     void add_covariate_orders(arma::uvec &orders_to_add, arma::uvec &external_to_add){
         arma::umat cov_orders_to_add(orders_to_add.max(), orders_to_add.n_elem);
         for(unsigned int k = 0; k < orders_to_add.n_elem; k++){
@@ -93,12 +118,16 @@ class Orders
         n_param_cov = arma::accu(covariate_orders);
         n_param += arma::accu(orders_to_add);
     }
+    */
+    // Copy the model structure and counts from `to_clone`.
+    /*
     Orders(Orders* to_clone) : intercepts_equal(to_clone->intercepts_equal),
                                autoregressive_orders(to_clone->autoregressive_orders),
                                which_autoregressive_orders(to_clone->which_autoregressive_orders),
                                ar_time_lags(to_clone->ar_time_lags),
                                moving_average_orders(to_clone->moving_average_orders),
                                which_moving_average_orders(to_clone->which_moving_average_orders),
+                               active_ma_spatial_orders(to_clone->active_ma_spatial_orders),
                                ma_time_lags(to_clone->ma_time_lags),
                                covariate_orders(to_clone->covariate_orders),
                                which_covariate_orders(to_clone->which_covariate_orders),
@@ -110,9 +139,14 @@ class Orders
                                n_param_cov(to_clone->n_param_cov),
                                n_param(to_clone->n_param),
                                n_obs_effective(to_clone->n_obs_effective) {};
+    */
+    // Return a heap-allocated copy of the model orders.
+    /*
     Orders* clone(){
         return new Orders(*this);
     }
+    */
+    // Destroy the Orders object.
     ~Orders() = default;
 };
 

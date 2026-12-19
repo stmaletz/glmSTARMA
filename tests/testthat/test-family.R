@@ -1,5 +1,238 @@
 # Test family functions
 
+test_that("vnormal uses the native gaussian family", {
+    family <- vnormal(dispersion = 2)
+    expect_identical(family$distribution, "gaussian")
+
+    weights <- list(diag(2))
+    observations <- matrix(c(2, 4, 1, 5, 3, 6), nrow = 2)
+    fit <- glmstarma(observations, wlist = weights, family = family)
+    expect_equal(coef(fit), mean(observations), tolerance = 1e-6)
+
+    dependent_family <- vnormal(dispersion = 2, copula = "normal", copula_param = 0.4)
+    for (simulation_family in list(family, dependent_family)) {
+        sim <- glmstarma.sim(ntime = 3, parameters = list(intercept = 3),
+                             model = list(intercept = "homogeneous"),
+                             family = simulation_family, wlist = weights)
+        expect_equal(dim(sim$observations), c(2, 3))
+        expect_true(all(is.finite(sim$observations)))
+    }
+})
+
+test_that("binomial fits use the trial count of each location", {
+    size <- c(10, 20)
+    observations <- rbind(c(1, 3, 4, 6, 8), c(11, 12, 15, 13, 16))
+    weights <- list(diag(2))
+    family <- vbinomial("logit", size = size)
+    fit <- glmstarma(observations, wlist = weights, family = family)
+
+    probability <- sum(observations) / (ncol(observations) * sum(size))
+    expected_means <- matrix(size * probability, nrow = 2, ncol = ncol(observations))
+    expect_equal(fitted(fit), expected_means, tolerance = 1e-6)
+    expect_equal(as.numeric(logLik(fit)), sum(dbinom(observations, size, probability, log = TRUE)))
+    expect_equal(drop(fit$information), ncol(observations) * sum(size) *
+                 probability * (1 - probability), tolerance = 1e-6)
+
+    ar_fit <- glmstarma(observations, model = list(past_obs = 0),
+                       wlist = weights, family = family)
+    past_proportions <- observations[, -ncol(observations), drop = FALSE] / size
+    expect_equal(ar_fit$design_matrix[, 2], as.vector(past_proportions))
+})
+
+test_that("quasibinomial fits use the trial count of each location", {
+    size <- c(10, 20)
+    observations <- rbind(c(1, 3, 4, 6, 8), c(11, 12, 15, 13, 16))
+    family <- vquasibinomial("logit", size = size)
+    fit <- glmstarma(observations, wlist = list(diag(2)), family = family,
+                    control = list(dispersion_est_type = "pearson"))
+
+    probability <- sum(observations) / (ncol(observations) * sum(size))
+    expected_means <- matrix(size * probability, nrow = 2, ncol = ncol(observations))
+    unit_variance <- size * probability * (1 - probability)
+    dispersion <- sum((observations - expected_means)^2 / unit_variance) /
+        (length(observations) - 1L)
+    saturated <- dbinom(observations, size, observations / size, log = TRUE)
+    binomial <- dbinom(observations, size, probability, log = TRUE)
+    expected_likelihood <- sum(saturated - (saturated - binomial) / dispersion -
+                               0.5 * log(dispersion))
+
+    expect_equal(fitted(fit), expected_means, tolerance = 1e-6)
+    expect_equal(fit$dispersion, dispersion, tolerance = 1e-6)
+    expect_equal(as.numeric(logLik(fit)), expected_likelihood, tolerance = 1e-6)
+    expect_equal(drop(fit$information), ncol(observations) * sum(unit_variance) /
+                 dispersion, tolerance = 1e-6)
+})
+
+test_that("negative binomial samplers use inverse dispersion as size", {
+    withr::local_seed(42)
+    means <- c(4, 7, 5)
+    dispersion <- c(0, 0.3, 0.6)
+    sites <- seq_along(means)
+    weights <- list(diag(length(means)))
+    model <- list(intercept = "inhomogeneous")
+    parameters <- list(intercept = means)
+    control <- list(return_burn_in = TRUE)
+    copula_model <- copula::ellipCopula("normal", param = 0.4, dim = length(means))
+
+    expected_independent <- replicate(4, vapply(sites, function(i) {
+        if (dispersion[i] == 0) {
+            rpois(1, means[i])
+        } else {
+            rnbinom(1, size = 1 / dispersion[i], mu = means[i])
+        }
+    }, numeric(1)))
+
+    set.seed(42)
+    independent <- glmstarma.sim(3, parameters, model, wlist = weights, n_start = 1L,
+                                 family = vnegative.binomial("identity", dispersion = dispersion),
+                                 control = control)
+    expect_equal(independent$observations, expected_independent)
+
+    set.seed(42)
+    expected_dependent <- replicate(4, {
+        uniforms <- drop(copula::rCopula(1, copula_model))
+        vapply(sites, function(i) {
+            if (dispersion[i] == 0) {
+                qpois(uniforms[i], means[i])
+            } else {
+                qnbinom(uniforms[i], size = 1 / dispersion[i], mu = means[i])
+            }
+        }, numeric(1))
+    })
+
+    set.seed(42)
+    family <- vnegative.binomial("identity", dispersion = dispersion,
+                                copula = "normal", copula_param = 0.4)
+    dependent <- glmstarma.sim(3, parameters, model, family = family,
+                               wlist = weights, n_start = 1L, control = control)
+    expect_equal(dependent$observations, expected_dependent)
+
+    set.seed(42)
+    double <- dglmstarma.sim(3, parameters, list(intercept = 1 + dispersion * means),
+                            model, model, family = family, dispersion_link = "identity",
+                            wlist = weights, n_start = 1L, control = control)
+    expect_equal(double$observations, expected_dependent)
+})
+
+test_that("negative binomial dispersion estimates respect the Poisson boundary", {
+    weights <- list(diag(2))
+    underdispersed <- matrix(rep(c(3, 4), 10), nrow = 2)
+    poisson <- glmstarma(underdispersed, wlist = weights, family = vpoisson())
+    negative_binomial <- glmstarma(underdispersed, wlist = weights, family = vnegative.binomial())
+
+    expect_equal(negative_binomial$dispersion, 0)
+    expect_equal(logLik(negative_binomial), logLik(poisson))
+
+    overdispersed <- matrix(rep(c(0, 10, 0, 15), 5), nrow = 2)
+    fit <- glmstarma(overdispersed, wlist = weights, family = vnegative.binomial())
+    means <- fitted(fit)
+    expected <- sum(((overdispersed - means)^2 / means - 1) / means) /
+        (length(overdispersed) - length(coef(fit)))
+    expect_gt(expected, 0)
+    expect_equal(fit$dispersion, expected)
+})
+
+test_that("quasi-Poisson inversion respects the support and uses Poisson at dispersion one", {
+    withr::local_seed(42)
+    means <- c(0.1, 1.25, 1000, 6, 3, 0)
+    dispersions <- c(0.25, 0.25, 1, 2, 1 - 1e-12, 0.25)
+    ntime <- 30L
+    uniforms <- matrix(runif(length(means) * (ntime + 1L)), nrow = length(means))
+    expected <- matrix(0, nrow = length(means), ncol = ncol(uniforms))
+    for (site in c(2, 4, 5)) {
+        theta <- means[site] / sqrt(dispersions[site])
+        lambda <- 1 - 1 / sqrt(dispersions[site])
+        counts <- 0:200
+        counts <- counts[theta + lambda * counts > 0]
+        rate <- theta + lambda * counts
+        masses <- exp(log(theta) + (counts - 1) * log(rate) - rate - lgamma(counts + 1))
+        cumulative <- cumsum(masses / sum(masses))
+        expected[site, ] <- vapply(uniforms[site, ], function(u) {
+            counts[which(cumulative >= u)[1L]]
+        }, numeric(1))
+    }
+    expected[3, ] <- qpois(uniforms[3, ], means[3])
+
+    for (method in c("build_up", "chop_down")) {
+        set.seed(42)
+        sim <- glmstarma.sim(ntime, list(intercept = means), list(intercept = "inhomogeneous"),
+                             family = vquasipoisson("identity", dispersion = dispersions,
+                                                    sampling_method = method),
+                             wlist = list(diag(length(means))), n_start = 1L,
+                             control = list(return_burn_in = TRUE))
+        expect_equal(sim$observations, expected, info = method)
+        expect_error(
+            glmstarma.sim(1, list(intercept = 2e6), list(intercept = "homogeneous"),
+                          family = vquasipoisson("identity", dispersion = 2, sampling_method = method),
+                          wlist = list(matrix(1)), n_start = 1L),
+            "Could not resolve the generalized Poisson quantile within 1000000 counts."
+        )
+    }
+})
+
+test_that("negative binomial deviance uses the inverse dispersion and Poisson limit", {
+    family <- vnegative.binomial()
+    observations <- matrix(c(0, 0, 2, 4, 1, 3), nrow = 2)
+    means <- matrix(c(0, 2, 3, 2, 1, 5), nrow = 2)
+    poisson <- 2 * (dpois(observations, observations, log = TRUE) -
+                    dpois(observations, means, log = TRUE))
+    dispersion <- matrix(c(0, 0.5, 0.25, 0, 0.5, 1), nrow = 2)
+    expected <- poisson
+    positive <- dispersion > 0
+    expected[positive] <- 2 * (
+        dnbinom(observations[positive], size = 1 / dispersion[positive],
+                mu = observations[positive], log = TRUE) -
+        dnbinom(observations[positive], size = 1 / dispersion[positive],
+                mu = means[positive], log = TRUE)
+    )
+
+    expect_equal(family$dev.resids(observations, means, dispersion), expected)
+    expect_equal(family$dev.resids(observations, means, 0), poisson)
+    expect_equal(family$dev.resids(observations, means, dispersion, ignore_dispersion = TRUE), poisson)
+
+    size <- c(Inf, 2.5)
+    fit <- glmstarma(observations, wlist = list(diag(2)),
+                    family = vnegative.binomial(dispersion = c(0, 0.4)))
+    deviance <- 2 * (dnbinom(observations, size = size, mu = observations, log = TRUE) -
+                     dnbinom(observations, size = size, mu = fitted(fit), log = TRUE))
+    expected_residuals <- sign(observations - fitted(fit)) * sqrt(deviance)
+    expect_equal(residuals(fit, type = "deviance", ignore_dispersion = FALSE), expected_residuals)
+})
+
+test_that("quasi-Poisson variance uses all supplied dispersion values", {
+    variance <- vquasipoisson()$variance
+    means <- matrix(as.numeric(2:7), nrow = 2)
+    by_site <- c(1, 4)
+    by_time <- matrix(c(1, 4, 2, 3, 1.5, 2.5), nrow = 2)
+
+    expect_equal(variance(means, 2), 2 * means)
+    expect_equal(variance(means, by_site), means * by_site)
+    expect_equal(variance(means, by_time), means * by_time)
+    expect_identical(variance(means, by_time, ignore_dispersion = TRUE), means)
+})
+
+test_that("quasi-Poisson Pearson residuals use location and time dispersion", {
+    ts <- matrix(c(2, 5, 4, 1, 3, 6, 5, 2, 3, 4,
+                   3, 5, 7, 4, 2, 3, 4, 8, 4, 2), nrow = 2)
+    wlist <- list(diag(2))
+    for (dispersion in list(c(1, 4), matrix(seq_along(ts) / 10 + 1, nrow = 2))) {
+        fit <- glmstarma(ts, wlist = wlist, family = vquasipoisson(dispersion = dispersion))
+        means <- fitted(fit)
+        expect_equal(residuals(fit, "pearson", ignore_dispersion = FALSE),
+                     (ts - means) / sqrt(means * dispersion))
+        expect_equal(residuals(fit, "pearson"), (ts - means) / sqrt(means))
+    }
+
+    fit <- dglmstarma(ts, model_dispersion = list(intercept = "inhomogeneous"),
+                     wlist = wlist, family = vquasipoisson(),
+                     control = list(max_fits = 1, print_progress = FALSE))
+    means <- fitted(fit)
+    dispersion <- fitted(fit, return_value = "dispersion")
+    expect_false(isTRUE(all.equal(dispersion[1, ], dispersion[2, ])))
+    expect_equal(residuals(fit, "pearson", ignore_dispersion = FALSE),
+                 (ts - means) / sqrt(means * dispersion))
+})
+
 # test that vbinomial and vquasibinomial size is valid
 testthat::skip_on_cran()
 test_that("size parameter is valid (vbinomial)", {
@@ -411,8 +644,8 @@ test_that("sampling method is valid (vquasipoisson)", {
   # warning case
   expect_warning(out <- vquasipoisson(sampling_method = "negbin", dispersion = 0.5))
   expect_s3_class(out, "stfamily")
-  expect_warning(out <- vquasipoisson(sampling_method = "branching", dispersion = 0.5))
-  expect_s3_class(out, "stfamily")
+  expect_error(vquasipoisson(sampling_method = "branching", dispersion = 0.5),
+               "branching.*dispersion.*at least 1")
 })
 
 # test that all variance functions work
@@ -457,7 +690,7 @@ test_that("dev.resids functions method work", {
   expect_equal(x$dev.resids(2, 1, 2, TRUE), 2 * (2 * log(2) - 1))
 
   x <- vnegative.binomial(dispersion = 2)
-  expect_equal(x$dev.resids(1, 2, 2), 2 * (log(0.5) - 3 * log(0.75)))
+  expect_equal(x$dev.resids(1, 2, 2), 2 * (log(0.5) - 1.5 * log(0.6)))
 
   x <- vbinomial(size = 4)
   expect_equal(x$dev.resids(0, 2, 2), 8 * log(2))
@@ -596,9 +829,8 @@ test_that("sampling and fitting works (vquasipoisson)", {
   sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("log", dispersion = 2, copula = "frank", copula_param = 2, sampling_method = "chop_down"))
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
-  sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("log", dispersion = 2, copula = "frank", copula_param = 2, sampling_method = "branching"))
-  expect_true(is.list(sim))
-  expect_true(all(sim$observations < 10000))
+  expect_error(vquasipoisson("log", dispersion = 2, copula = "frank", copula_param = 2,
+                             sampling_method = "branching"), "branching.*copula")
   sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("log", dispersion = 2, copula = "frank", copula_param = 2, sampling_method = "negbin"))
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
@@ -609,12 +841,12 @@ test_that("sampling and fitting works (vquasipoisson)", {
   expect_s3_class(fit, "glmstarma")
 
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vquasipoisson("log"), 
+              model_orders_dispersion, family = vquasipoisson("log"),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vquasipoisson("log", copula = "frank", copula_param = 2), 
+              model_orders_dispersion, family = vquasipoisson("log", copula = "frank", copula_param = 2),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
@@ -643,9 +875,8 @@ test_that("sampling and fitting works (vquasipoisson)", {
   sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("identity", dispersion = 2, copula = "frank", copula_param = 2, sampling_method = "chop_down"))
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
-  sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("identity", dispersion = 2, copula = "frank", copula_param = 2, sampling_method = "branching"))
-  expect_true(is.list(sim))
-  expect_true(all(sim$observations < 10000))
+  expect_error(vquasipoisson("identity", dispersion = 2, copula = "frank", copula_param = 2,
+                             sampling_method = "branching"), "branching.*copula")
   sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("identity", dispersion = 2, copula = "frank", copula_param = 2, sampling_method = "negbin"))
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
@@ -675,9 +906,8 @@ test_that("sampling and fitting works (vquasipoisson)", {
   sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("sqrt", dispersion = 2, copula = "frank", copula_param = 2, sampling_method = "chop_down"))
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
-  sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("sqrt", dispersion = 2, copula = "frank", copula_param = 2, sampling_method = "branching"))
-  expect_true(is.list(sim))
-  expect_true(all(sim$observations < 10000))
+  expect_error(vquasipoisson("sqrt", dispersion = 2, copula = "frank", copula_param = 2,
+                             sampling_method = "branching"), "branching.*copula")
   sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("sqrt", dispersion = 2, copula = "frank", copula_param = 2, sampling_method = "negbin"))
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
@@ -708,9 +938,8 @@ test_that("sampling and fitting works (vquasipoisson)", {
   sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("softplus", dispersion = 2, const = 2, copula = "frank", copula_param = 2, sampling_method = "chop_down"))
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
-  sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("softplus", dispersion = 2, const = 2, copula = "frank", copula_param = 2, sampling_method = "branching"))
-  expect_true(is.list(sim))
-  expect_true(all(sim$observations < 10000))
+  expect_error(vquasipoisson("softplus", dispersion = 2, const = 2, copula = "frank",
+                             copula_param = 2, sampling_method = "branching"), "branching.*copula")
   sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasipoisson("softplus", dispersion = 2, const = 2, copula = "frank", copula_param = 2, sampling_method = "negbin"))
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
@@ -755,12 +984,12 @@ test_that("sampling works (vnegative.binomial)", {
   expect_s3_class(fit, "glmstarma")
 
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vnegative.binomial("log"), 
+              model_orders_dispersion, family = vnegative.binomial("log"),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vnegative.binomial("log", copula = "frank", copula_param = 2), 
+              model_orders_dispersion, family = vnegative.binomial("log", copula = "frank", copula_param = 2),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
@@ -883,7 +1112,7 @@ test_that("sampling and fitting works (vquasibinomial)", {
   model_orders_dispersion <- list(intercept = "homogeneous", past_obs = 1)
   parameter <- list(intercept = 0.5, past_obs = matrix(c(0.3, 0.2, 0.05), nrow = 3), 
                     past_mean = matrix(c(0.1, 0.05), nrow = 2))
-  parameter_dispersion <- list(intercept = 1, past_obs = matrix(c(0.3, 0.2), nrow = 2))
+  parameter_dispersion <- list(intercept = log(2), past_obs = matrix(c(0.02, 0.01), nrow = 2))
   
   # softclipping-link
   expect_error(sim <- glmstarma.sim(n_obs, parameter, model_orders, W, family = vquasibinomial("softclipping", size = 10, dispersion = matrix(2, nrow = 100, ncol = n_obs))))
@@ -908,12 +1137,12 @@ test_that("sampling and fitting works (vquasibinomial)", {
   expect_s3_class(fit, "glmstarma")
 
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vquasibinomial("softclipping", size = 10, const = 2), 
+              model_orders_dispersion, family = vquasibinomial("softclipping", size = 10, const = 2),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vquasibinomial("softclipping", size = 10, const = 2, copula = "frank", copula_param = 2), 
+              model_orders_dispersion, family = vquasibinomial("softclipping", size = 10, const = 2, copula = "frank", copula_param = 2),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
@@ -1003,12 +1232,12 @@ test_that("sampling and fitting works (vgamma)", {
   expect_s3_class(fit, "glmstarma")
 
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vgamma("log"), 
+              model_orders_dispersion, family = vgamma("log"),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vgamma("log", copula = "frank", copula_param = 2), 
+              model_orders_dispersion, family = vgamma("log", copula = "frank", copula_param = 2),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
@@ -1094,12 +1323,12 @@ test_that("sampling and fitting works (vinverse.gaussian)", {
   expect_s3_class(fit, "glmstarma")
 
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vinverse.gaussian("log"), 
+              model_orders_dispersion, family = vinverse.gaussian("log"),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vinverse.gaussian("log", copula = "frank", copula_param = 2), 
+              model_orders_dispersion, family = vinverse.gaussian("log", copula = "frank", copula_param = 2),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
@@ -1145,12 +1374,12 @@ test_that("sampling and fitting works (vnormal)", {
   expect_s3_class(fit, "glmstarma")
 
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vnormal("identity"), 
+              model_orders_dispersion, family = vnormal("identity"),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
   sim <- dglmstarma.sim(n_obs, parameter, parameter_dispersion, model_orders, 
-              model_orders_dispersion, mean_family = vnormal("identity", copula = "frank", copula_param = 2), 
+              model_orders_dispersion, family = vnormal("identity", copula = "frank", copula_param = 2),
               wlist = W, pseudo_observations = "deviance")
   expect_true(is.list(sim))
   expect_true(all(sim$observations < 10000))
@@ -1176,7 +1405,7 @@ test_that("sampling and fitting works (vnormal)", {
 
 testthat::skip_on_cran()
 test_that("time-varying dispersion parameters work in glmstarma", {
-  dat <- load_data("chickenpox", directory = tempdir())
+  dat <- chickenpox_test_data()
   chickenpox <- dat$chickenpox
   population_hungary <- dat$population_hungary
   W_hungary <- dat$W_hungary

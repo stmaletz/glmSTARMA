@@ -1,6 +1,6 @@
 testthat::skip_on_cran()
 test_that("coef function works", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
@@ -17,10 +17,10 @@ test_that("coef function works", {
     
     mean_model <- list(past_obs = rep(1, 7))
     dispersion_model <- list(past_obs = 1)
-    fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"),
+    fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary))
+                   covariates_mean = list(population = population_hungary))
     x <- coef(fit2)
     expect_true(is.numeric(x))
     expect_equal(length(x), 19)
@@ -33,7 +33,7 @@ test_that("coef function works", {
  
 testthat::skip_on_cran()
 test_that("vcov function works", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
@@ -49,10 +49,10 @@ test_that("vcov function works", {
 
     mean_model <- list(past_obs = rep(1, 7))
     dispersion_model <- list(past_obs = 1)
-    fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"),
+    fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary))
+                   covariates_mean = list(population = population_hungary))
     x <- vcov(fit2, "mean")
     expect_true(is.matrix(x))
     expect_true(is.numeric(x))
@@ -70,15 +70,15 @@ test_that("vcov function works", {
     expect_equal(z$mean, x)
     expect_equal(z$dispersion, y)
 
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
 
-    fit2 <- dglmstarma(chickenpox, list(past_obs = 1, past_mean = 1), list(intercept = "inhomogeneous"), mean_family = vquasipoisson("identity"),
+    fit2 <- dglmstarma(chickenpox, list(past_obs = 1, past_mean = 1), list(intercept = "inhomogeneous"), family = vquasipoisson("identity"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary),
+                   covariates_mean = list(population = population_hungary),
                    control = list(use_fast_if_const_dispersion = TRUE))
     z <- vcov(fit2, "dispersion")
     expect_true(is.matrix(z))
@@ -90,7 +90,7 @@ test_that("vcov function works", {
 
 testthat::skip_on_cran()
 test_that("information criteria work", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
@@ -125,10 +125,10 @@ test_that("information criteria work", {
 
     mean_model <- list(past_obs = rep(1, 7))
     dispersion_model <- list(past_obs = 1)
-    fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"),
+    fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary))
+                   covariates_mean = list(population = population_hungary))
 
     # Test AIC, BIC, QIC, logLik with adjust = TRUE
     x <- AIC(fit2)
@@ -156,7 +156,7 @@ test_that("information criteria work", {
 
 testthat::skip_on_cran()
 test_that("residuals function works", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
@@ -186,21 +186,21 @@ test_that("residuals function works", {
     expect_true(is.numeric(x))
     expect_equal(nrow(x), 20)
     expect_equal(ncol(x), 515)
-    expect_true(all(x >= 0))
+    expect_equal(sign(x), sign(residuals(fit)))
     x <- residuals(fit, type = "deviance", drop_init = FALSE)
     expect_true(is.numeric(x))
     expect_equal(nrow(x), 20)
     expect_equal(ncol(x), 522)
-    expect_true(all(x >= 0))
+    expect_equal(sign(x), sign(residuals(fit, drop_init = FALSE)))
 
 
     
     mean_model <- list(past_obs = rep(1, 7))
     dispersion_model <- list(past_obs = 1)
-    fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"),
+    fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary))
+                   covariates_mean = list(population = population_hungary))
     x <- residuals(fit2)
     expect_true(is.numeric(x))
     expect_equal(nrow(x), 20)
@@ -223,19 +223,23 @@ test_that("residuals function works", {
     expect_true(is.numeric(x))
     expect_equal(nrow(x), 20)
     expect_equal(ncol(x), 515)
-    expect_true(all(x >= 0))
+    expect_equal(sign(x), sign(residuals(fit2)))
+    dispersion <- fit2$dispersion$dispersion_matrix
+    fitted_columns <- seq.int(ncol(dispersion) - ncol(x) + 1L, ncol(dispersion))
+    expect_equal(residuals(fit2, type = "deviance", ignore_dispersion = FALSE),
+                 x / sqrt(dispersion[, fitted_columns, drop = FALSE]))
     x <- residuals(fit2, type = "deviance", drop_init = FALSE)
     expect_true(is.numeric(x))
     expect_equal(nrow(x), 20)
     expect_equal(ncol(x), 522)
-    expect_true(all(x >= 0))
+    expect_equal(sign(x), sign(residuals(fit2, drop_init = FALSE)))
 })
 
 
 
 testthat::skip_on_cran()
 test_that("fitted function works", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
@@ -256,10 +260,10 @@ test_that("fitted function works", {
     
     mean_model <- list(past_obs = rep(1, 7))
     dispersion_model <- list(past_obs = 1)
-    fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"),
+    fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary))
+                   covariates_mean = list(population = population_hungary))
     x <- fitted(fit2)
     expect_true(is.numeric(x))
     expect_equal(nrow(x), 20)
@@ -283,7 +287,7 @@ test_that("fitted function works", {
 
 testthat::skip_on_cran()
 test_that("summary.glmstarma function works", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
@@ -335,15 +339,15 @@ test_that("summary.glmstarma function works", {
 
 testthat::skip_on_cran()
 test_that("summary.dglmstarma function works", {
-    dat <- load_data("chickenpox", directory = tempdir())
+    dat <- chickenpox_test_data()
     chickenpox <- dat$chickenpox
     population_hungary <- dat$population_hungary
     W_hungary <- dat$W_hungary
 
-    fit2 <- dglmstarma(chickenpox, list(past_obs = 1, past_mean = 1), list(past_obs = 1), mean_family = vquasipoisson("identity"),
+    fit2 <- dglmstarma(chickenpox, list(past_obs = 1, past_mean = 1), list(past_obs = 1), family = vquasipoisson("identity"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary))
+                   covariates_mean = list(population = population_hungary))
     x <- summary(fit2)
     expect_s3_class(x, "summary.dglmstarma")
     print(x)
@@ -357,10 +361,10 @@ test_that("summary.dglmstarma function works", {
     expect_equal(length(x), 1)
 
 
-    fit2 <- dglmstarma(chickenpox, list(past_obs = 1, past_mean = 1), list(intercept = "inhomogeneous"), mean_family = vquasipoisson("identity"),
+    fit2 <- dglmstarma(chickenpox, list(past_obs = 1, past_mean = 1), list(intercept = "inhomogeneous"), family = vquasipoisson("identity"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary),
+                   covariates_mean = list(population = population_hungary),
                    control = list(use_fast_if_const_dispersion = TRUE))
     x <- summary(fit2)
     expect_s3_class(x, "summary.dglmstarma")
@@ -375,25 +379,25 @@ test_that("summary.dglmstarma function works", {
     print(x)
 
 
-    fit2 <- dglmstarma(chickenpox, list(past_obs = 1, intercept = "inhomogeneous"), list(past_obs = 1), mean_family = vquasipoisson("identity"),
+    fit2 <- dglmstarma(chickenpox, list(past_obs = 1, intercept = "inhomogeneous"), list(past_obs = 1), family = vquasipoisson("identity"),
                    dispersion_link = "log",
                    wlist = W_hungary)
     x <- summary(fit2)
     expect_s3_class(x, "summary.dglmstarma")
     print(x)
 
-    fit2 <- dglmstarma(chickenpox, list(past_obs = 1), list(past_obs = 1), mean_family = vquasipoisson("identity"),
+    fit2 <- dglmstarma(chickenpox, list(past_obs = 1), list(past_obs = 1), family = vquasipoisson("identity"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   dispersion_covariates = list(population = population_hungary))
+                   covariates_dispersion = list(population = population_hungary))
     x <- summary(fit2)
     expect_s3_class(x, "summary.dglmstarma")
     print(x)
 
-    fit2 <- dglmstarma(chickenpox, list(past_obs = rep(1, 3)), list(past_obs = 1, past_mean = 1), mean_family = vquasipoisson("log"),
+    fit2 <- dglmstarma(chickenpox, list(past_obs = rep(1, 3)), list(past_obs = 1, past_mean = 1), family = vquasipoisson("log"),
                    dispersion_link = "identity",
                    wlist = W_hungary,
-                   mean_covariates = list(population = population_hungary))
+                   covariates_mean = list(population = population_hungary))
     x <- summary(fit2)
     expect_s3_class(x, "summary.dglmstarma")
     print(x)

@@ -1,13 +1,13 @@
 # -----------------------------------------------------------------------------
 # File: coef_glmstarma.R
-# Purpose: S3 Method 'coef' for glmstarma and dglmstarma objects
+# Purpose: Extract coefficient vectors and parameter blocks from GLM and DGLM fits
 # Author: Steffen Maletz
-# Last modified: 2025-12-05
+# Last modified: 2026-12-17
 # -----------------------------------------------------------------------------
 
 #' @rdname coef.glmstarma
 #' @aliases coef.dglmstarma
-#' @title Extract Coefficients of glmstarma and dglmstarma Models
+#' @title Extract Coefficients of \code{glmstarma} and \code{dglmstarma} Models
 #' @description Extracts model coefficients from objects of class \code{glmstarma} and \code{dglmstarma}.
 #' @param object An object of class \code{glmstarma} or \code{dglmstarma}
 #' @param asList Logical; if \code{TRUE}, returns coefficients as a list, or otherwise as a numeric vector. Default is \code{FALSE}.
@@ -27,10 +27,10 @@
 #'
 #' mean_model <- list(past_obs = rep(1, 7))
 #' dispersion_model <- list(past_obs = 1)
-#' fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"),
+#' fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
 #'                    dispersion_link = "log",
 #'                    wlist = W_hungary, 
-#'                    mean_covariates = list(population = population_hungary))
+#'                    covariates_mean = list(population = population_hungary))
 #' coef(fit2)
 #' coef(fit2, asList = TRUE)
 #' }

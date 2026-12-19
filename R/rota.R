@@ -1,3 +1,10 @@
+# -----------------------------------------------------------------------------
+# File: rota.R
+# Purpose: Document the German rotavirus example data
+# Author: Steffen Maletz
+# Last modified: 2026-12-17
+# -----------------------------------------------------------------------------
+
 #' @title Rota Virus Infections in Germany
 #'
 #' @description Multivariate count time series with rota virus infections in the counties of Germany.
@@ -70,9 +77,9 @@
 #'
 #' mean_model <- list(past_obs = rep(2, 4))
 #' dispersion_model <- list(past_obs = 2)
-#' fit2 <- dglmstarma(rota, mean_model, dispersion_model, mean_covariates = covariates,
-#'                    dispersion_covariates = covariates,
-#'                    mean_family = vquasipoisson("log"), 
+#' fit2 <- dglmstarma(rota, mean_model, dispersion_model, covariates_mean = covariates,
+#'                    covariates_dispersion = covariates,
+#'                    family = vquasipoisson("log"),
 #'                     dispersion_link = "log", W_germany)
 #' }  
 #' @docType data

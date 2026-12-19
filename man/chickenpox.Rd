@@ -58,8 +58,8 @@ glmstarma(chickenpox, list(past_obs = 1), wlist = W_hungary,
 
 mean_model <- list(past_obs = rep(1, 7))
 dispersion_model <- list(past_obs = 1)
-dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"), 
-           dispersion_link = "log", wlist = W_hungary, mean_covariates = covariates)
+dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
+           dispersion_link = "log", wlist = W_hungary, covariates_mean = covariates)
 }
 }
 \keyword{datasets}

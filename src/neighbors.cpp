@@ -1,9 +1,9 @@
-/* 
+/*
 -----------------------------------------------------------------------------
     File: neighbors.cpp
-    Purpose: Implementations for Neighborhood classes
+    Purpose: Implement spatial weighting with dense and sparse neighborhood matrices
     Author: Steffen Maletz
-    Last modified: 2025-12-07
+    Last modified: 2026-12-19
 -----------------------------------------------------------------------------
 */
 
@@ -14,10 +14,11 @@
     Functions for SparseNeighborhood class
 */
 
+// Multiply the location rows of `x` by the sparse weights for spatial `order`.
 arma::mat SparseNeighborhood::multiply_with_x(const int &order, const arma::mat &x) const
 {
-    if(order < max_order && !is_empty){
-        return wlist(order) * x;
+    if(static_cast<unsigned int>(order) < max_order && !is_empty){
+        return (*wlist)(order) * x;
     } else if(is_empty) {
         return x;
     } else {
@@ -25,6 +26,8 @@ arma::mat SparseNeighborhood::multiply_with_x(const int &order, const arma::mat 
     }
 }
 
+// Build weighted sums of the sparse neighborhood matrices for each column of `param`.
+// Rows of `param` correspond to spatial orders.
 void SparseNeighborhood::set_parameter_matrices(const arma::mat &param) {
     if(!is_empty)
     {
@@ -36,7 +39,7 @@ void SparseNeighborhood::set_parameter_matrices(const arma::mat &param) {
             param_matrices(i) = arma::sp_mat(dim, dim);
             arma::uvec indices = arma::find(param.col(i) != 0);
             for(unsigned int l : indices){
-                param_matrices(i) += param(l, i) * wlist(l);
+                param_matrices(i) += param(l, i) * (*wlist)(l);
             }
         }
     } else {
@@ -48,6 +51,7 @@ void SparseNeighborhood::set_parameter_matrices(const arma::mat &param) {
     }
 }
 
+// Multiply `x` by the sparse coefficient-weighted matrix at `index`.
 arma::mat SparseNeighborhood::multiply_param_with_x(const int &index, const arma::mat &x) const 
 {
     if(is_empty){
@@ -62,17 +66,20 @@ arma::mat SparseNeighborhood::multiply_param_with_x(const int &index, const arma
     Functions for DenseNeighborhood class
 */
 
+// Multiply the location rows of `x` by the dense weights for spatial `order`.
 arma::mat DenseNeighborhood::multiply_with_x(const int &order, const arma::mat &x) const 
 {
-    if(order < max_order)
+    if(static_cast<unsigned int>(order) < max_order)
     {
-        return wlist.slice(order) * x;
+        return wlist->slice(order) * x;
     } else {
         return arma::zeros(dim, x.n_cols);
     }
 }
 
 
+// Build weighted sums of the dense neighborhood matrices for each column of `param`.
+// Rows of `param` correspond to spatial orders.
 void DenseNeighborhood::set_parameter_matrices(const arma::mat &param) {
     if(param_matrices.n_slices == 0){
         param_matrices = arma::cube(dim, dim, param.n_cols);
@@ -83,11 +90,12 @@ void DenseNeighborhood::set_parameter_matrices(const arma::mat &param) {
    {
         arma::uvec indices = arma::find(param.col(i) != 0);
         for(unsigned int l : indices){
-            param_matrices.slice(i) += param(l, i) * wlist.slice(l);
+            param_matrices.slice(i) += param(l, i) * wlist->slice(l);
         }
     }
 }
 
+// Multiply `x` by the dense coefficient-weighted matrix at `index`.
 arma::mat DenseNeighborhood::multiply_param_with_x(const int &index, const arma::mat &x) const 
 {
     return param_matrices.slice(index) * x;
@@ -99,6 +107,10 @@ arma::mat DenseNeighborhood::multiply_param_with_x(const int &index, const arma:
     Helper functions for factory method
 */
 
+// Purpose
+//   Count nonzero dense entries or stored sparse entries.
+// Called by
+//   - Neighborhood::create() when deciding which representation to allocate.
 std::size_t Neighborhood::count_nonzero(const SEXP obj)
 {
     if (Rf_isS4(obj)) {
@@ -114,6 +126,10 @@ std::size_t Neighborhood::count_nonzero(const SEXP obj)
 }
 
 
+// Purpose
+//   Obtain the number of locations from a dense or sparse R weight matrix.
+// Called by
+//   - Neighborhood::create() and the two native simulation entry points.
 unsigned int Neighborhood::get_matrix_dim(const SEXP obj)
 {
     if (Rf_isS4(obj)) {
@@ -131,18 +147,23 @@ unsigned int Neighborhood::get_matrix_dim(const SEXP obj)
 }
 
 
-/*
-    Factory method to create Neighborhood objects
-*/
-
+// Purpose
+//   Select the native representation for a list of spatial weight matrices.
+// Called by
+//   - The native fitting, forecasting and simulation entry points for their base weights.
+//   - create_neighbor() for a term with its own weight list.
+// Inputs and requirements
+//   - The R checks have established a common square shape for the supplied matrices.
+// Result
+//   - Returns an owning pointer. If sparse storage is enabled, the density cutoff selects it.
 Neighborhood* Neighborhood::create(const Rcpp::List &wlist, const double &sparsity_threshold, const bool &use_sparsity) {
     if(!use_sparsity){
         return new DenseNeighborhood(wlist);
     } else {
-        const unsigned int K   = wlist.size();
+        const R_xlen_t K = wlist.size();
         const unsigned int dim = get_matrix_dim(wlist[0]);
         std::size_t non_zero_total = 0;
-        for (int i = 0; i < K; ++i) {
+        for (R_xlen_t i = 0; i < K; ++i) {
             non_zero_total += count_nonzero(wlist[i]);
         }
         const double total_entries = static_cast<double>(K) * dim * dim;
@@ -157,7 +178,16 @@ Neighborhood* Neighborhood::create(const Rcpp::List &wlist, const double &sparsi
 
 
 
-Neighborhood* Neighborhood::create_neighbor(const unsigned int &param_count, const Rcpp::Nullable<Rcpp::List>& wlist, Neighborhood* fallback_clone, const unsigned int &dim, const double &sparsity_threshold, const bool &use_sparsity)
+// Purpose
+//   Resolve the weight list for one model term.
+// Called by
+//   - The native fit, simulation and forecast setup for feedback, covariates and dispersion terms.
+// Inputs and requirements
+//   - param_count determines whether the term is used. fallback holds the base weights.
+// Result
+//   - Returns a term-specific neighborhood, a neighborhood sharing the base weights, or an empty
+//     neighborhood for an inactive term.
+Neighborhood* Neighborhood::create_neighbor(const unsigned int &param_count, const Rcpp::Nullable<Rcpp::List>& wlist, const Neighborhood* fallback, const unsigned int &dim, const double &sparsity_threshold, const bool &use_sparsity)
 {
     if (param_count > 0 && wlist.isNotNull()) 
     {
@@ -165,7 +195,7 @@ Neighborhood* Neighborhood::create_neighbor(const unsigned int &param_count, con
         return Neighborhood::create(wlist_, sparsity_threshold, use_sparsity);
     } else if (param_count > 0) 
     {
-        return fallback_clone->clone();
+        return fallback->share_weights();
     } else {
         return new SparseNeighborhood(dim);
     }

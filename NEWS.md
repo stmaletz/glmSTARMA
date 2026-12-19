@@ -1,4 +1,35 @@
-# glmsSTARMA 1.1.0
+# glmSTARMA 1.2.0
+
+## Interface changes
+
+- In `dglmstarma()`, rename `mean_model` and `dispersion_model` to `model_mean` and `model_dispersion`. In both `dglmstarma()` and `dglmstarma.sim()`, rename `mean_family`, `mean_covariates`, and `dispersion_covariates` to `family`, `covariates_mean`, and `covariates_dispersion`, respectively. Update calls that use the old argument names.
+- All four fitting and simulation functions now accept named control options through `...`. They can be used alongside a `control` list, with an error for duplicate options.
+- `residuals(type = "deviance")` now returns signed square roots of the deviance contributions. Use `ignore_dispersion = FALSE` to account for fitted dispersion.
+- `logLik()` returns a `logLik` object with the coefficient count and effective number of location-time observations. `AIC()` and `BIC()` can compare multiple fits. Supply `k` for AIC and `adjust` for either criterion by name. DGLM BIC now uses the effective number of location-time observations.
+
+## New features
+
+- Added optional Fisher-information scaling for `method = "optim"` via `fisher_scaling` in `glmstarma.control()` and `dglmstarma.control()`.
+- Simulation results now have `print()`, `summary()`, and `plot()` methods, as well as accessors for their data and model settings.
+- `generateW()` returns a `generateW` object with `print()`, `summary()`, and `plot()` methods. Spatially constant covariates gain a `plot()` method, and printing of spatially or temporally constant covariates is clearer.
+
+## Bug fixes and robustness
+
+- Corrected fitted values for models without feedback, and corrected the design matrix and derivatives for models with feedback. Fixed covariate weight initialization in GLM fitting and simulation, and corrected which coefficients are constrained during optimization.
+- Corrected Gamma log-likelihood calculations, DGLM iteration and convergence checks, and the final reported likelihood and fit histories. Aligned dispersion covariates with pseudo-observations and fixed the fast constant-dispersion estimator, covariance estimates for single-parameter dispersion models, and simulation with constant dispersion.
+- Corrected forecast alignment for time-varying covariates and DGLM dispersion. Forecasts accept named subsets of covariates and observations for the first part of the horizon, warn when reusing the last known time-varying covariates, and use the fitted or predicted dispersion when sampling.
+- Corrected calculations for location-specific binomial trial counts and dispersion-scaled quasi-Poisson Pearson residuals. Fixed negative binomial deviance and sampling, and use the Poisson limit for negative dispersion estimates in negative binomial GLM fits.
+- Improved quasi-binomial and quasi-Poisson sampling, inverse Gaussian sampling, and numerical stability of the softplus and softclipping links. Quasi-Poisson branching now rejects underdispersion and copulas.
+- Improved checks for model terms, lag orders, covariates, starting values, simulation parameters, spatial weights, and prediction inputs. Simulations now honor explicit initial link matrices, and the dense backend accepts sparse weight matrices.
+- Corrected neighbor handling for line and rectangular weights. Failed dataset downloads preserve the existing cache, and failed cache deletions are reported.
+
+## Performance and maintenance
+
+- Reduced redundant computations and memory allocations in fitting, forecasting, simulation, and spatial weight generation.
+- Long computations respond to user interrupts and release native resources on interruption or error.
+- Updated the help pages, reorganized the R and C++ source, and expanded tests that run without network access.
+
+# glmSTARMA 1.1.0
 
 ## New Features
 - Added the argument `const` to the `vgamma()` family function. It is used in the transformation of past observations when the log-link is used: past observations are now transformed as `log(y + const)` instead of `log(y)`.

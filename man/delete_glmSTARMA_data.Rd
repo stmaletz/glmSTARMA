@@ -2,7 +2,7 @@
 % Please edit documentation in R/load_data.R
 \name{delete_glmSTARMA_data}
 \alias{delete_glmSTARMA_data}
-\title{Delete cached example datasets}
+\title{Delete Cached Example Datasets}
 \usage{
 delete_glmSTARMA_data(name = NULL)
 }
@@ -19,6 +19,7 @@ Delete one or more cached example datasets downloaded via \code{load_data()}.
 This function deletes datasets that were previously downloaded and cached using \code{load_data()}
 from the user-specific data directory.
 If no datasets are found in the cache, a message is printed and no action is taken.
+If a file cannot be deleted, a message identifies it and the remaining requested deletions are attempted.
 }
 \examples{
 delete_glmSTARMA_data("chickenpox")  # Only gives a message if dataset is not cached

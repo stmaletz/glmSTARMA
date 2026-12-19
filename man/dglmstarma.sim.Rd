@@ -2,7 +2,7 @@
 % Please edit documentation in R/simulation.R
 \name{dglmstarma.sim}
 \alias{dglmstarma.sim}
-\title{Simulate spatial time-series based on double generalized linear models}
+\title{Simulate Spatial Time Series based on DGLMs}
 \usage{
 dglmstarma.sim(
   ntime,
@@ -10,11 +10,11 @@ dglmstarma.sim(
   parameters_dispersion,
   model_mean,
   model_dispersion,
-  mean_family = NULL,
+  family = NULL,
   dispersion_link = c("log", "identity", "inverse"),
   wlist = NULL,
-  mean_covariates = list(),
-  dispersion_covariates = list(),
+  covariates_mean = list(),
+  covariates_dispersion = list(),
   pseudo_observations = c("deviance", "pearson"),
   wlist_past_mean = NULL,
   wlist_covariates = NULL,
@@ -22,11 +22,12 @@ dglmstarma.sim(
   wlist_past_dispersion = NULL,
   wlist_covariates_dispersion = NULL,
   n_start = 100L,
-  control = list()
+  ...,
+  control = list(...)
 )
 }
 \arguments{
-\item{ntime}{Number of observation times to be simulated}
+\item{ntime}{Number of time points to simulate after the burn-in period.}
 
 \item{parameters_mean}{a named list specifying the parameters of the model to be simulated:
 \itemize{
@@ -40,25 +41,29 @@ dglmstarma.sim(
 
 \item{model_mean}{a named list specifying the model for the linear predictor, which can be of the following elements:
 \itemize{
-\item \code{intercept} (character): 'homogenous' (default) for a homogenous model, i.e. the same intercept for all components, 'inhomogenous' for inhomogenous models, i.e. an individual intercept for each component.
+\item \code{intercept} is required. Use \code{"homogeneous"} for a shared intercept or \code{"inhomogeneous"} for one intercept per location.
 \item \code{past_obs} (integer vector/binary matrix): Maximal spatial orders for the time lags in \code{past_obs_time_lags}. A binary matrix can be passed as an alternative, with the entry in row \eqn{i} and column \eqn{j} indicating whether the \eqn{(i - 1)}-spatial lag for the \eqn{j}-th time lag is included in the model. If not specified, no regression on past observations is performed.
 \item \code{past_obs_time_lags} (optional integer vector) indicates the time lags for regression on past observations. Defaults are \code{seq(length(past_obs))} (for vectors) and \code{seq(ncol(past_obs))} (for a matrix)
 \item \code{past_mean} (integer vector/binary matrix): Spatial orders for the regression on the (latent) feedback process. Values can be entered in the same format as in \code{past_obs}. If not specified, no regression to the feedback process is performed.
 \item \code{past_mean_time_lags} (optional integer vector) indicates the time lags for regression on past values of the feedback process. Defaults are \code{seq(length(past_mean))} (for vectors) and \code{seq(ncol(past_mean))} (for a matrix)
-\item \code{covariates} (integer vector/binary matrix) spatial orders for the covariate processes passed in the argument \code{covariates}. The values can be passed as in \code{past_obs} and \code{past_means}, where the \eqn{j}-th entry or column represents the \eqn{j}-th covariable. If no values are specified but covariates are included, the spatial order 0 is used by default, which corresponds to the first matrix in argument \code{wlist_covariates}.
+\item \code{covariates} (integer vector or binary matrix) specifies spatial orders for the covariates supplied in \code{covariates_mean}. Each entry or column corresponds to one covariate. The default spatial order is zero.
 }}
 
 \item{model_dispersion}{a named list specifying the model for the dispersion linear predictor, with the same possible elements as in \code{model_mean}. Orders supplied in \code{past_obs} are applied to the pseudo-observations.}
 
-\item{mean_family}{An object of class \code{stfamily} that specifies the marginal distributions of the observations and the link-function for the mean model.}
+\item{family}{An object of class \code{stfamily} that specifies the marginal distributions of the observations and the link-function for the mean model.}
 
 \item{dispersion_link}{Link function for the dispersion model. Possible values are \code{"log"} (default), \code{"identity"}, and \code{"inverse"}.}
 
-\item{wlist}{A list of quadratic matrices, with the same dimension as the time series, which describe the spatial dependencies. Row-normalized matrices are recommended.}
+\item{wlist}{List of square spatial weight matrices with one row and one column per location.
+Row-normalized matrices are recommended.}
 
-\item{mean_covariates}{List of covariates included in the mean model, containing matrices or returns of the covariate functions of this package (see also \code{\link{TimeConstant}}, \code{\link{SpatialConstant}}).}
+\item{covariates_mean}{List of covariates for the mean model. A matrix has one row
+per location and at least \code{ntime} columns. See \code{covariates} in
+\code{\link{glmstarma.sim}} for the supported covariate formats.}
 
-\item{dispersion_covariates}{List of covariates included in the dispersion model.}
+\item{covariates_dispersion}{List of covariates for the dispersion model, with the same
+formats and dimensions as \code{covariates_mean}.}
 
 \item{pseudo_observations}{Method to generate the  pseudo-observations for the dispersion model. Possible values are \code{"deviance"} (default) and \code{"pearson"}.}
 
@@ -74,10 +79,13 @@ dglmstarma.sim(
 
 \item{n_start}{Number of observations to be used for the burn-in period}
 
-\item{control}{A list of parameters for controlling the fitting process. This list is passed to \code{\link{dglmstarma.control}}.}
+\item{...}{Named simulation options passed to \code{\link{glmstarma_sim.control}}.}
+
+\item{control}{A list of simulation options passed to \code{\link{glmstarma_sim.control}}.
+Each option can be supplied only once across \code{...} and \code{control}.}
 }
 \value{
-a named list with the following elements:
+A named list of class \code{dglmstarma_sim} containing the simulation results.
 \itemize{
 \item \code{observations} (numeric matrix): The simulated time series
 \item \code{link_values} (numeric matrix): The underlying linear predictor resulting from the model and simulation
@@ -87,6 +95,8 @@ a named list with the following elements:
 \item \code{dispersion_model} (list): The dispersion model used for the simulation
 \item \code{parameters_mean} (list): The true parameters used for the mean model
 \item \code{parameters_dispersion} (list): The true parameters used for the dispersion model
+\item \code{mean_family} is the \code{stfamily} object with the distribution and link used for the mean model.
+\item \code{dispersion_family} is the Gamma family with the link used for the dispersion model.
 }
 }
 \description{
@@ -118,8 +128,8 @@ params_dispersion <- list(intercept = 0.5,
                     covariates = matrix(c(0.1, 0.75), ncol = 2))
 family <- vnormal(copula = "frank", copula_param = 2)
 dglmstarma.sim(n_obs, params_mean, params_dispersion, model_orders_mean, 
-              model_orders_dispersion, mean_family = family, 
+              model_orders_dispersion, family = family,
               wlist = W, pseudo_observations = "deviance", 
-              mean_covariates = covariates_mean, 
-              dispersion_covariates = covariates_dispersion)
+              covariates_mean = covariates_mean,
+              covariates_dispersion = covariates_dispersion)
 }

@@ -1,13 +1,14 @@
-/* 
+/*
 -----------------------------------------------------------------------------
     File: family_inverse_gauss.cpp
-    Purpose: Implementation of Inverse Gaussian family for different link functions
+    Purpose: Implement inverse Gaussian sampling, likelihood and link functions
     Author: Steffen Maletz
-    Last modified: 2026-07-15
+    Last modified: 2026-12-17
 -----------------------------------------------------------------------------
 */
 
 #include "glmstarma.h"
+#include "family_distributions.h"
 
 
 /*
@@ -22,99 +23,106 @@
   dispersion parameter is inverse of second parameter in Wikipedia notation
 */
 
+namespace {
+    // Return time-constant dispersion by location for simulation.
+    // `constant` broadcasts scalar `dispersion` to `locations`. Otherwise, use the single column of
+    // `dispersion_matrix`.
+    arma::vec fixed_sampling_dispersion(bool constant, const double &dispersion,
+                                        const arma::mat &dispersion_matrix, arma::uword locations)
+    {
+        if (constant) {
+            return arma::vec(locations, arma::fill::value(dispersion));
+        }
+        if (dispersion_matrix.n_cols != 1) {
+            Rcpp::stop("Dispersion is not constant. Cannot generate new observations without new dispersion values.");
+        }
+        return dispersion_matrix.col(0);
+    }
+
+    // Draw an inverse Gaussian value with the specified `mean` and `dispersion`.
+    // `normal` is a standard normal input and `uniform` selects between the two roots.
+    double inverse_gaussian_draw(double mean, double dispersion, double normal, double uniform)
+    {
+        if (!std::isfinite(dispersion) || dispersion <= 0.0) {
+            Rcpp::stop("Inverse Gaussian sampling requires finite positive dispersion.");
+        }
+
+        const double mean_root = std::sqrt(mean);
+        const double dispersion_root = std::sqrt(dispersion);
+        const double abs_normal = std::abs(normal);
+        const double scale = (mean_root * dispersion_root) * (0.5 * abs_normal);
+        double ratio;
+        if (scale <= 1.0) {
+            ratio = 1.0 / (std::hypot(1.0, scale) + scale);
+        } else {
+            const double reciprocal = std::isfinite(scale) ? 1.0 / scale :
+                ((2.0 / mean_root) / dispersion_root) / abs_normal;
+            ratio = reciprocal / (std::hypot(1.0, reciprocal) + 1.0);
+        }
+
+        // The roots are mean * ratio^2 and mean / ratio^2. Compare the
+        // acceptance probability without rounding 1 / (1 + ratio^2) to 1.
+        const bool choose_smaller = uniform <= 0.5 || std::sqrt((1.0 - uniform) / uniform) >= ratio;
+        const double sample = choose_smaller ? (mean * ratio) * ratio : (mean / ratio) / ratio;
+        if (!std::isfinite(sample) || sample <= 0.0) {
+            Rcpp::stop("Inverse Gaussian sample is outside the representable positive range.");
+        }
+        return sample;
+    }
+
+    // Draw inverse Gaussian values from location means `expectation` and dispersions `dispersion`.
+    // `normals` and `uniforms` supply the random inputs by location.
+    arma::vec inverse_gaussian_draws(const arma::vec &expectation, const arma::vec &dispersion,
+                                    const arma::vec &normals, const arma::vec &uniforms)
+    {
+        arma::vec observations(expectation.n_elem);
+        for (arma::uword i = 0; i < observations.n_elem; ++i) {
+            observations(i) = inverse_gaussian_draw(expectation(i), dispersion(i), normals(i), uniforms(i));
+        }
+        return observations;
+    }
+}
+
+// Draw independently across locations.
+// `expectation` supplies the mean at each location.
 const arma::vec InverseGauss::random_observation_independent(const arma::vec &expectation) const
 {
-    if(!this->const_dispersion && dispersion_matrix.n_cols != 1)
-    {
-      Rcpp::stop("Dispersion is not constant. Cannot generate new observations without new dispersion values.");
-    }
-    arma::vec observations(expectation.n_elem, arma::fill::zeros);
-    arma::vec random_normal(expectation.n_elem, arma::fill::randn);
-    random_normal = arma::square(random_normal);
-    arma::vec transform = expectation;
-    if(this->const_dispersion)
-    {
-      transform += (arma::square(expectation) % random_normal) * dispersion / (2.0);
-      transform -= (expectation * dispersion) / (2.0) % arma::sqrt((4.0 / dispersion) * (expectation % random_normal) + arma::square(expectation) % arma::square(random_normal));
-    } else {
-      transform += (arma::square(expectation) % random_normal) % dispersion_matrix.col(0) / (2.0);
-      transform -= (expectation % dispersion_matrix.col(0) / 2.0) % arma::sqrt((4.0 / dispersion_matrix.col(0)) % (expectation % random_normal) + arma::square(expectation) % arma::square(random_normal));
-    }
-    arma::vec accept(expectation.n_elem, arma::fill::randu);
-    for(unsigned int i = 0; i < expectation.n_elem; i++)
-    {
-        observations(i) = accept(i) * (expectation(i) + transform(i)) <= expectation(i) ? transform(i) : expectation(i) * expectation(i) / transform(i);
-    }
-    return observations;
+    return random_observation_independent(expectation, fixed_sampling_dispersion(
+        const_dispersion, dispersion, dispersion_matrix, expectation.n_elem));
 }
 
+// Draw with copula dependence across locations.
+// `expectation` supplies the mean at each location.
 const arma::vec InverseGauss::random_observation(const arma::vec &expectation) const
 {
-    if(!this->const_dispersion && dispersion_matrix.n_cols != 1)
-    {
-      Rcpp::stop("Dispersion is not constant. Cannot generate new observations without new dispersion values.");
-    }
-    arma::vec observations(expectation.n_elem, arma::fill::zeros);
-    arma::vec copula_values(expectation.n_elem);
-    copula_values = Rcpp::as<arma::vec>(this->copula_sample(1, this->copula_object));
-
-    arma::vec random_normal(expectation.n_elem, arma::fill::randn);
-    random_normal = arma::square(random_normal);
-    arma::vec transform = expectation;
-    if(this->const_dispersion)
-    {
-      transform += (arma::square(expectation) % random_normal * dispersion) / (2.0);
-      transform -= (expectation * dispersion / (2.0)) % arma::sqrt((4.0 / dispersion) * (expectation % random_normal) + arma::square(expectation) % arma::square(random_normal));
-    } else {
-      transform += (arma::square(expectation) % random_normal % dispersion_matrix.col(0)) / (2.0);
-      transform -= (expectation % dispersion_matrix.col(0) / 2.0) % arma::sqrt((4.0 / dispersion_matrix.col(0)) % (expectation % random_normal) + arma::square(expectation) % arma::square(random_normal));
-    }
-    for(unsigned int i = 0; i < expectation.n_elem; i++)
-    {
-        observations(i) = copula_values(i) * (expectation(i) + transform(i)) <= expectation(i) ? transform(i) : expectation(i) * expectation(i) / transform(i);
-    }
-    return observations;
+    return random_observation(expectation, fixed_sampling_dispersion(
+        const_dispersion, dispersion, dispersion_matrix, expectation.n_elem));
 }
 
+// Draw independently across locations.
+// `expectation` and `dispersion_` supply the means and dispersions by location.
 const arma::vec InverseGauss::random_observation_independent(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
-    arma::vec observations(expectation.n_elem, arma::fill::zeros);
-    arma::vec random_normal(expectation.n_elem, arma::fill::randn);
-    random_normal = arma::square(random_normal);
-    arma::vec transform = expectation;
-    transform += (arma::square(expectation) % random_normal % dispersion_) / 2.0;
-    transform -= ((expectation % dispersion_) / 2.0) % arma::sqrt((4.0 / dispersion_)% (expectation % random_normal) + arma::square(expectation) % arma::square(random_normal));
-    arma::vec accept(expectation.n_elem, arma::fill::randu);
-    for(unsigned int i = 0; i < expectation.n_elem; i++)
-    {
-        observations(i) = accept(i) * (expectation(i) + transform(i)) <= expectation(i) ? transform(i) : expectation(i) * expectation(i) / transform(i);
-    }
-    return observations;
+    const arma::vec normals(expectation.n_elem, arma::fill::randn);
+    const arma::vec uniforms(expectation.n_elem, arma::fill::randu);
+    return inverse_gaussian_draws(expectation, dispersion_, normals, uniforms);
 }
 
+// Draw with copula dependence across locations.
+// `expectation` and `dispersion_` supply the means and dispersions by location.
 const arma::vec InverseGauss::random_observation(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
-    arma::vec observations(expectation.n_elem, arma::fill::zeros);
-    arma::vec copula_values(expectation.n_elem);
-    copula_values = Rcpp::as<arma::vec>(this->copula_sample(1, this->copula_object));
-
-    arma::vec random_normal(expectation.n_elem, arma::fill::randn);
-    random_normal = arma::square(random_normal);
-    arma::vec transform = expectation;
-    transform += (arma::square(expectation) % random_normal % dispersion_) / 2.0;
-    transform -= ((expectation % dispersion_) / 2.0) % arma::sqrt((4.0 / dispersion_) % (expectation % random_normal) + arma::square(expectation) % arma::square(random_normal));
-    for(unsigned int i = 0; i < expectation.n_elem; i++)
-    {
-        observations(i) = copula_values(i) * (expectation(i) + transform(i)) <= expectation(i) ? transform(i) : expectation(i) * expectation(i) / transform(i);
-    }
-    return observations;
+    const arma::vec uniforms = Rcpp::as<arma::vec>(this->copula_sample(1, this->copula_object));
+    const arma::vec normals(expectation.n_elem, arma::fill::randn);
+    return inverse_gaussian_draws(expectation, dispersion_, normals, uniforms);
 }
 
 /*
   Log-likelihood for Inverse Gaussian family
 */
 
-const double InverseGauss::log_likelihood(const double &observation, const double &expectation, const double &dispersion_) const 
+// `observation` is the response and `expectation` is its mean, with dispersion `dispersion_`.
+const double InverseGauss::log_likelihood(const double &observation, const double &expectation, const double &dispersion_, arma::uword) const 
 {
     double value = - (observation - expectation) * (observation - expectation) / (2.0 * expectation * expectation * observation * dispersion_);
     value -= 0.5 * std::log(2 * arma::datum::pi * dispersion_ * observation * observation * observation);
@@ -125,12 +133,15 @@ const double InverseGauss::log_likelihood(const double &observation, const doubl
     Deviance and Pearson residuals for Inverse Gaussian family
 */
 
-const double InverseGauss::deviance_residual(const double &observation, const double &expectation) const
+// `observation` is the response and `expectation` is its fitted mean.
+const double InverseGauss::deviance_residual(const double &observation, const double &expectation, arma::uword) const
 {
     return std::pow(observation - expectation, 2) / (std::pow(expectation, 2) * observation);  
 }
 
-const double InverseGauss::pearson_residual(const double &observation, const double &expectation) const
+// Compute the squared Pearson residual before applying dispersion.
+// `observation` is the response and `expectation` is its fitted mean.
+const double InverseGauss::pearson_residual(const double &observation, const double &expectation, arma::uword) const
 {
     return std::pow(observation - expectation, 2) / std::pow(expectation, 3);
 }
@@ -140,15 +151,16 @@ const double InverseGauss::pearson_residual(const double &observation, const dou
   Additonal methods for Inverse Gaussian family
 */
 
+// Check that all candidate means in `x` are finite and strictly positive.
 const bool InverseGauss::valid_expectation(const arma::mat &x) const 
 {
   return x.is_finite() && arma::all(arma::vectorise(x) > 0.0);
 }
 
-const arma::mat InverseGauss::variance_fun(const arma::mat &link_values, const arma::mat &dispersion_) const
+// Evaluate the inverse Gaussian variance at means `expectations` and dispersions `dispersion_`.
+const arma::mat InverseGauss::variance_fun(const arma::mat &expectations, const arma::mat &dispersion_) const
 {
-    arma::mat response = this->inverse_link(link_values);
-    return (response % response % response) % dispersion_;
+    return (expectations % expectations % expectations) % dispersion_;
 }
 
 /*
@@ -164,48 +176,43 @@ const arma::mat InverseGauss::variance_fun(const arma::mat &link_values, const a
 
 class NaturalInverseGauss : public InverseGauss {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the inverse Gaussian family with an inverse-squared link.
+    // Dispersion may be shared or vary by location or time.
+    // `copula_obj` optionally supplies dependence across locations.
     NaturalInverseGauss(const Rcpp::RObject &dispersion, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : InverseGauss(dispersion, true, true, copula_obj, "1/mu^2"){};
-    NaturalInverseGauss(const Rcpp::RObject &dispersion) : InverseGauss(dispersion, true, true, "1/mu^2"){};
+    // Destroy the NaturalInverseGauss object.
     ~NaturalInverseGauss() = default;
 };
 
 
-const double NaturalInverseGauss::inverse_link(const double x) const
+// Map link value `x` to a mean with the inverse-squared inverse link.
+const double NaturalInverseGauss::inverse_link(const double x, arma::uword) const
 {
   return 1.0 / std::sqrt(x);
 }
 
-const double NaturalInverseGauss::link(const double x) const
+// Map mean `x` to the link scale with the inverse-squared link.
+const double NaturalInverseGauss::link(const double x, arma::uword) const
 {
   return 1.0 / (x * x);
 }
 
-const double NaturalInverseGauss::derivative_inverse_link(const double x) const
+// Evaluate the inverse-squared inverse-link slope at link value `x`.
+const double NaturalInverseGauss::derivative_inverse_link(const double x, arma::uword) const
 {
   return -0.5 / (x * std::sqrt(x));
 }
 
 
-const double NaturalInverseGauss::observation_trafo(const double x) const
+// Use the reciprocal square of observed value `x` for autoregression.
+const double NaturalInverseGauss::observation_trafo(const double x, arma::uword) const
 {
   return 1.0 / (x * x);
-}
-
-const double NaturalInverseGauss::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double NaturalInverseGauss::derivative_link_trafo(const double x) const
-{
-  return 1.0;
 }
 
 
@@ -217,51 +224,45 @@ const double NaturalInverseGauss::derivative_link_trafo(const double x) const
 
 class InverseInverseGauss : public InverseGauss {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the inverse Gaussian family with a reciprocal link.
+    // Dispersion may be shared or vary by location or time.
+    // `copula_obj` optionally supplies dependence across locations.
     InverseInverseGauss(const Rcpp::RObject &dispersion, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : InverseGauss(dispersion, true, true, copula_obj, "inverse"){};
-    InverseInverseGauss(const Rcpp::RObject &dispersion) : InverseGauss(dispersion, true, true, "inverse"){};
+    // Destroy the InverseInverseGauss object.
     ~InverseInverseGauss() = default;
 };
 
 
 
-const double InverseInverseGauss::inverse_link(const double x) const
+// Map link value `x` to a mean with the reciprocal inverse link.
+const double InverseInverseGauss::inverse_link(const double x, arma::uword) const
 {
   return 1.0 / x;
 }
 
-const double InverseInverseGauss::link(const double x) const
+// Map mean `x` to the link scale with the reciprocal link.
+const double InverseInverseGauss::link(const double x, arma::uword) const
 {
   return 1.0 / x;
 }
 
-const double InverseInverseGauss::derivative_inverse_link(const double x) const
+// Evaluate the reciprocal inverse-link slope at link value `x`.
+const double InverseInverseGauss::derivative_inverse_link(const double x, arma::uword) const
 {
   return -1.0 / (x * x);
 }
 
 
-const double InverseInverseGauss::observation_trafo(const double x) const
+// Use the reciprocal of observed value `x` for autoregression.
+const double InverseInverseGauss::observation_trafo(const double x, arma::uword) const
 {
   return 1.0 / x;
 }
-
-const double InverseInverseGauss::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double InverseInverseGauss::derivative_link_trafo(const double x) const
-{
-  return 1.0;
-}
-
 
 
 /*
@@ -272,49 +273,43 @@ const double InverseInverseGauss::derivative_link_trafo(const double x) const
 
 class LinearInverseGauss : public InverseGauss {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the inverse Gaussian family with an identity link.
+    // Dispersion may be shared or vary by location or time.
+    // `copula_obj` optionally supplies dependence across locations.
     LinearInverseGauss(const Rcpp::RObject &dispersion, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : InverseGauss(dispersion, true, true, copula_obj, "identity"){};
-    LinearInverseGauss(const Rcpp::RObject &dispersion) : InverseGauss(dispersion, true, true, "identity"){};
+    // Destroy the LinearInverseGauss object.
     ~LinearInverseGauss() = default;
 };
 
-const double LinearInverseGauss::inverse_link(const double x) const
+// Map link value `x` to a mean with the identity inverse link.
+const double LinearInverseGauss::inverse_link(const double x, arma::uword) const
 {
   return x;
 }
 
-const double LinearInverseGauss::link(const double x) const
+// Map mean `x` to the link scale with the identity link.
+const double LinearInverseGauss::link(const double x, arma::uword) const
 {
   return x;
 }
 
-const double LinearInverseGauss::derivative_inverse_link(const double x) const
+// Evaluate the identity inverse-link slope at link value `x`.
+const double LinearInverseGauss::derivative_inverse_link(const double x, arma::uword) const
 {
   return 1.0;
 }
 
 
-const double LinearInverseGauss::observation_trafo(const double x) const
+// Use observed value `x` directly in autoregression.
+const double LinearInverseGauss::observation_trafo(const double x, arma::uword) const
 {
   return x;
 }
-
-const double LinearInverseGauss::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double LinearInverseGauss::derivative_link_trafo(const double x) const
-{
-  return 1.0;
-}
-
 
 
 /*
@@ -325,58 +320,51 @@ const double LinearInverseGauss::derivative_link_trafo(const double x) const
 
 class LogInverseGauss : public InverseGauss {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the inverse Gaussian family with a log link.
+    // Dispersion may be shared or vary by location or time.
+    // `copula_obj` optionally supplies dependence across locations.
     LogInverseGauss(const Rcpp::RObject &dispersion, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : InverseGauss(dispersion, true, false, copula_obj, "log"){};
-    LogInverseGauss(const Rcpp::RObject &dispersion) : InverseGauss(dispersion, true, false, "log"){};
+    // Destroy the LogInverseGauss object.
     ~LogInverseGauss() = default;
 };
 
-const double LogInverseGauss::inverse_link(const double x) const
+// Map link value `x` to a mean with the log inverse link.
+const double LogInverseGauss::inverse_link(const double x, arma::uword) const
 {
   return exp(x);
 }
 
-const double LogInverseGauss::link(const double x) const
+// Map mean `x` to the link scale with the log link.
+const double LogInverseGauss::link(const double x, arma::uword) const
 {
   return std::log(x);
 }
 
-const double LogInverseGauss::derivative_inverse_link(const double x) const
+// Evaluate the log inverse-link slope at link value `x`.
+const double LogInverseGauss::derivative_inverse_link(const double x, arma::uword) const
 {
   return exp(x);
 }
 
 
-const double LogInverseGauss::observation_trafo(const double x) const
+// Use the log of observed value `x` for autoregression.
+const double LogInverseGauss::observation_trafo(const double x, arma::uword) const
 {
   return log(x);
 }
-
-const double LogInverseGauss::link_trafo(const double x) const
-{
-  return x;
-}
-
-const double LogInverseGauss::derivative_link_trafo(const double x) const
-{
-  return 1.0;
-}
-
-
-
 
 
 /*
     InverseGauss factory methods
 */
 
-InverseGauss* InverseGauss::create(const Rcpp::List &family, Rcpp::S4& copula_obj)
+// `family` supplies the R family settings, and `copula_obj` supplies spatial dependence.
+InverseGauss* InverseGauss::create(const Rcpp::List &family, const Rcpp::Nullable<Rcpp::S4> &copula_obj)
 {
   std::string link = Rcpp::as<std::string>(family["link"]);
   Rcpp::RObject dispersion = family["dispersion"];
@@ -401,36 +389,3 @@ InverseGauss* InverseGauss::create(const Rcpp::List &family, Rcpp::S4& copula_ob
     throw std::invalid_argument("The desired link is currently not yet implemented.");
   }
 }
-
-
-InverseGauss* InverseGauss::create(const Rcpp::List &family)
-{
-  std::string link = Rcpp::as<std::string>(family["link"]);
-  Rcpp::RObject dispersion = family["dispersion"];
-  if(link == "log")
-  {
-    return new LogInverseGauss(dispersion);
-  } 
-  else if(link == "identity") 
-  {
-    return new LinearInverseGauss(dispersion);
-  } 
-  else if(link == "inverse") 
-  {
-    return new InverseInverseGauss(dispersion);
-  }
-  else if(link == "1/mu^2") 
-  {
-    return new NaturalInverseGauss(dispersion);
-  } 
-  else
-  {
-    throw std::invalid_argument("The desired link is currently not yet implemented.");
-  }
-}
-
-
-
-
-
-

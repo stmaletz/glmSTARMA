@@ -31,7 +31,7 @@ test_that("SpatialConstant covariate works correctly", {
 
 testthat::skip_on_cran()
 test_that("unnamed covariates work correctly", {
-  dat <- load_data("chickenpox", directory = tempdir())
+  dat <- chickenpox_test_data()
   chickenpox <- dat$chickenpox
   population_hungary <- dat$population_hungary
   W_hungary <- dat$W_hungary

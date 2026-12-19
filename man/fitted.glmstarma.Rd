@@ -3,7 +3,7 @@
 \name{fitted.glmstarma}
 \alias{fitted.glmstarma}
 \alias{fitted.dglmstarma}
-\title{Fitted values for glmstarma Models}
+\title{Fitted Values for \code{glmstarma} Models}
 \usage{
 \method{fitted}{glmstarma}(object, drop_init = TRUE)
 
@@ -12,7 +12,7 @@
 \arguments{
 \item{object}{A \code{glmstarma} or \code{dglmstarma} object.}
 
-\item{drop_init}{Logical; if \code{TRUE}, initial first \code{max_time_lag} columns of fitted values are dropped.}
+\item{drop_init}{Logical; if \code{TRUE}, initial columns outside the fitted time window are dropped. For the fast constant-dispersion fit, this is the fitted time window of the mean model.}
 
 \item{return_value}{Character; return fitted values of the mean model (\code{"mean"}) or the dispersion model (\code{"dispersion"}).}
 }
@@ -36,10 +36,10 @@ fitted.values(fit)
 
 mean_model <- list(past_obs = rep(1, 7))
 dispersion_model <- list(past_obs = 1)
-fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"),
+fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
                    dispersion_link = "log",
                    wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary))
+                   covariates_mean = list(population = population_hungary))
 fitted.values(fit2)
 fitted.values(fit2, return_value = "dispersion")
 }

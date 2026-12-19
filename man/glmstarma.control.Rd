@@ -23,7 +23,8 @@ glmstarma.control(
   reltol = sqrt(.Machine$double.eps),
   lmm = 5,
   factr = 1e+07,
-  pgtol = 0
+  pgtol = 0,
+  fisher_scaling = FALSE
 )
 }
 \arguments{
@@ -34,6 +35,7 @@ glmstarma.control(
 \item \code{"first_obs"}: Use the first (transformed) observed values at each location.
 \item \code{"mean"}: Use the mean of the (transformed) observed values at each location.
 \item \code{"transformed_mean"}: Calculates the mean of the obsverved values at each location and transforms it by the link function.
+\item \code{"parameter"}: Use the mean of the starting intercepts divided by one minus the sum of the starting autoregressive and feedback coefficients, repeated over locations and initial time points.
 \item \code{"zero"}: Use zero as initial value.
 \item (numeric matrix) specifying starting values (rows = location, columns = time, must match maximum temporal order of model)
 }}
@@ -80,6 +82,8 @@ glmstarma.control(
 \item{factr}{Numeric. Factor for controlling the convergence tolerance. See details.}
 
 \item{pgtol}{Numeric. Tolerance for projected gradient convergence. See details.}
+
+\item{fisher_scaling}{Logical. Scale the coefficients using the expected Fisher information at the starting values. Applies to \code{method = "optim"} with positive \code{fnscale}. Defaults to \code{FALSE}.}
 }
 \value{
 A named list of control parameters
@@ -94,6 +98,8 @@ The arguments \code{constraint_tol}, \code{gradtol}, \code{changetol}, \code{tra
 Some of these arguments are not used by all optimization methods.
 
 The \code{optim} method uses the L-BFGS-B algorithm when non-negative parameters are required, otherwise the BFGS algorithm is used. Stationarity constraints cannot be applied when using \code{optim}.
+With \code{fisher_scaling = TRUE}, BFGS uses a Cholesky factor of the information matrix when suitable and falls back to its diagonal. L-BFGS-B uses the diagonal to preserve coefficient bounds. If the diagonal cannot be used for scaling, the default coefficient scale applies.
+
 Only if \code{method = "nloptr"} stationarity constraints are supported, and the specified \code{constrain_method} is applied. For optimization we use the SLSQP routine. The constraints implied by \code{constrain_method} are given by:
 \itemize{
 \item \code{"sum_of_absolutes"}: \deqn{\sum_{i = 1}^q\sum_{\ell = 0}^{a_i} | \alpha_{i\ell} | + \sum_{j = 1}^r \sum_{\ell = 0}^{b_j} | \beta_{j\ell} | \leq 1}

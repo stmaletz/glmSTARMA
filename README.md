@@ -36,7 +36,7 @@ For simulation studies, synthetic data can be generated using `glmstarma.sim()` 
 ## Datasets
 The `glmSTARMA` packages provides a function to load example datasets from this repository: `load_data()`. This function downloads and caches the datasets locally for future use. To remove cached datasets, use `delete_glmSTARMA_data()`.
 
-The datasets are stored in the `data-raw` directory of this repository, which is not included in the package itself. It contains preprocessed data as well as the raw data and scripts used for preprocessing. For License information see the descriptions below as well as the `LICENSE` file.
+The datasets are stored in the `data-raw` directory of this repository, which is not included in the package itself. It contains preprocessed data as well as the raw data and scripts used for preprocessing. For license information, see the descriptions below.
 The following datasets are included:
 
 ### `rota`: Rotavirus Infections in Germany

@@ -1,9 +1,9 @@
-/* 
+/*
 -----------------------------------------------------------------------------
     File: parameter.h
-    Purpose: Declarations for Parameter classes, to store model parameters
+    Purpose: Store and convert coefficients between vectors and term matrices
     Author: Steffen Maletz
-    Last modified: 2026-01-11
+    Last modified: 2026-12-17
 -----------------------------------------------------------------------------
 */
 
@@ -27,24 +27,17 @@ class Parameter
     arma::mat ma_params;
     arma::mat cov_params;
 
+    // Store the coefficient vector `param` and unpack its blocks using `orders`.
     Parameter(const arma::vec &param, const Orders &orders) : param_vector(param)
     {
-        set_param_matrices(orders);
+        create_param_matrices(param_vector, orders, intercept, ar_params, ma_params, cov_params);
     };
-    Parameter(const Rcpp::List &params, const Orders &orders) 
+    // Read the coefficient blocks from R list `params` and pack them using `orders`.
+    Parameter(const Rcpp::List &params, const Orders &orders) : Parameter(params)
     {
-        intercept = Rcpp::as<arma::vec>(params["intercept"]);
-        if(params.containsElementNamed("past_obs")){
-            ar_params = Rcpp::as<arma::mat>(params["past_obs"]);
-        }
-        if(params.containsElementNamed("past_mean")){
-            ma_params = Rcpp::as<arma::mat>(params["past_mean"]);
-        }
-        if(params.containsElementNamed("covariates")){
-            cov_params = Rcpp::as<arma::mat>(params["covariates"]);
-        }
         set_param_vector(orders);
     }
+    // Read the intercept and coefficient matrices from R list `params`.
     Parameter(const Rcpp::List &params) 
     {
         intercept = Rcpp::as<arma::vec>(params["intercept"]);
@@ -58,39 +51,35 @@ class Parameter
             cov_params = Rcpp::as<arma::mat>(params["covariates"]);
         }
     }
+    // Store the coefficient vector `param` for later unpacking.
+    /*
     Parameter(const arma::vec &param) : param_vector(param) {};
+    */
+    // Copy both parameter representations from `to_clone`.
+    /*
     Parameter(Parameter* to_clone) : param_vector(to_clone->param_vector),
                                      intercept(to_clone->intercept),
                                      ar_params(to_clone->ar_params),
                                      ma_params(to_clone->ma_params),
                                      cov_params(to_clone->cov_params) {};
+    */
+    // Destroy the Parameter object.
     ~Parameter() = default;
-    void set_param_matrices(const Orders &orders){
-        if(orders.n_param_ma > 0)
-        {
-            ma_params = arma::mat(orders.moving_average_orders.n_rows, orders.moving_average_orders.n_cols, arma::fill::zeros);
-            ma_params.elem(orders.which_moving_average_orders) = param_vector.head(orders.n_param_ma);
-        }
-
-        if(orders.intercepts_equal){
-            intercept = arma::vec(1, arma::fill::value(param_vector(orders.n_param_ma)));
-        } else {
-            intercept = param_vector.subvec(orders.n_param_ma, orders.n_param_ma + orders.n_param_intercept - 1);
-        }
-
-        if(orders.n_param_ar > 0){
-            ar_params = arma::mat(orders.autoregressive_orders.n_rows, orders.autoregressive_orders.n_cols, arma::fill::zeros);
-            ar_params.elem(orders.which_autoregressive_orders) = param_vector.subvec(orders.n_param_ma + orders.n_param_intercept, orders.n_param_ma + orders.n_param_intercept + orders.n_param_ar - 1);
-        }
-
-        if(orders.n_param_cov > 0){
-            cov_params = arma::mat(orders.covariate_orders.n_rows, orders.covariate_orders.n_cols, arma::fill::zeros);
-            cov_params.elem(orders.which_covariate_orders) = param_vector.subvec(orders.n_param_ma + orders.n_param_intercept + orders.n_param_ar, orders.n_param - 1);
-        }
-    };
+    // Purpose
+    //   Append coefficients to the stored native vector.
+    // Intended use
+    //   - Reserved for a future package extension that adds parameter blocks.
+    /*
     void add_parameters(const arma::vec &params_to_add){
         param_vector = arma::join_vert(param_vector, params_to_add);
     };
+    */
+    // Purpose
+    //   Pack active coefficient blocks into the native storage order.
+    // Called by
+    //   - The list-and-orders constructor and native simulation setup.
+    // Result and effects
+    //   - Writes param_vector in feedback, intercept, autoregression and covariate order.
     void set_param_vector(const Orders &orders)
     {
         param_vector = arma::vec(orders.n_param);
@@ -105,9 +94,13 @@ class Parameter
             param_vector.tail(orders.n_param_cov) = arma::vectorise(cov_params.elem(orders.which_covariate_orders));
         }
     };
+    // Return a heap-allocated copy of the stored parameters.
+    /*
     Parameter* clone(){
         return new Parameter(*this);
     };
+    */
+    // Return the intercept and coefficient matrices as an R list.
     Rcpp::List return_param_list()
     {
         Rcpp::List param_list = Rcpp::List::create(Rcpp::Named("intercept") = intercept,
@@ -118,6 +111,14 @@ class Parameter
     }
 
 
+    // Purpose
+    //   Unpack the native coefficient vector into separate term matrices.
+    // Called by
+    //   - The fitted Parameter constructor, GLM initialization and both native prediction paths.
+    // Inputs and requirements
+    //   - param stores feedback, intercept, autoregression and covariates in that order.
+    // Result and effects
+    //   - Writes a vector or matrix for each active block and fills its inactive entries with zero.
     static void create_param_matrices(const arma::vec &param, const Orders &orders, arma::vec &intercept, arma::mat &ar_params, arma::mat &ma_params, arma::mat &cov_params)
     {
         if(orders.n_param_ma > 0)

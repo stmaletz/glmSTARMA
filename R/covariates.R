@@ -1,12 +1,12 @@
 # -----------------------------------------------------------------------------
 # File: covariates.R
-# Purpose: Implement covariate functions for glmSTARMA models
+# Purpose: Construct covariates that are constant across time or locations
 # Author: Steffen Maletz
-# Last modified: 2025-11-12
+# Last modified: 2026-12-17
 # -----------------------------------------------------------------------------
 
 #' @rdname TimeConstant
-#' @title Creates a time constant covariate
+#' @title Create a Time Constant Covariate
 #'
 #' @description This functions assigns a \code{const} attribute set to \code{"time"} to a numeric vector.
 #'
@@ -27,7 +27,7 @@ TimeConstant <- function(x){
 }
 
 #' @rdname SpatialConstant
-#' @title Creates a spatial constant covariate
+#' @title Create a Spatial Constant Covariate
 #'
 #' @description This function assigns a \code{const} attribute set to \code{"space"} to a numeric vector.
 #'

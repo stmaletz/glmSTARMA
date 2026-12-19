@@ -1,104 +1,106 @@
-/* 
+/*
 -----------------------------------------------------------------------------
     File: family_quasibinomial.cpp
-    Purpose: Implementation of QuasiBinomial family for different link functions
+    Purpose: Implement quasi-binomial sampling and distribution calculations
     Author: Steffen Maletz
-    Last modified: 2026-07-15
+    Last modified: 2026-12-17
 -----------------------------------------------------------------------------
 */
 
 #include "glmstarma.h"
+#include "family_distributions.h"
+#include "soft_links.h"
 
 
 /*
     Random number generators for Quasi-Binomial family
 */
 
+namespace {
+    // Check whether `dispersion` is valid for sampling with `n` trials.
+    void check_sampling_dispersion(arma::uword n, double dispersion)
+    {
+        if (n == 1 && dispersion != 1.0) {
+            Rcpp::stop("Quasi-binomial sampling with size 1 requires dispersion equal to 1.");
+        }
+        if (!std::isfinite(dispersion) || dispersion <= 0.0 || dispersion > n) {
+            Rcpp::stop("Quasi-binomial sampling requires finite positive dispersion no greater than the number of trials.");
+        }
+    }
+}
+
+// Return time-constant dispersion by location, broadcasting a scalar to `locations` when needed.
+arma::vec QuasiBinomial::constant_sampling_dispersion(arma::uword locations) const
+{
+    if (const_dispersion) {
+        return arma::vec(locations, arma::fill::value(dispersion));
+    }
+    if (dispersion_matrix.n_cols != 1) {
+        Rcpp::stop("Dispersion is not constant. Cannot generate new observations without new dispersion values.");
+    }
+    return dispersion_matrix.col(0);
+}
+
+// Draw independently across locations.
+// `expectation` supplies the mean at each location.
 const arma::vec QuasiBinomial::random_observation_independent(const arma::vec &expectation) const
 {
-    if(!this->const_dispersion && dispersion_matrix.n_cols != 1)
-    {
-        Rcpp::stop("Dispersion is not constant. Cannot generate new observations without new dispersion values.");
-    }
-    arma::vec observations(expectation.n_elem, arma::fill::zeros);
-    unsigned int n;
-    double disp;
-    for(unsigned int i = 0; i < expectation.n_elem; i++)
-    {
-        n = n_upper.n_elem > 1 ? n_upper(i) : n_upper(0);
-        disp = const_dispersion ? dispersion : dispersion_matrix(i, 0);
-        observations(i) = rquasi(n, expectation(i) / n, disp);
-    }
-    return observations;
+    return random_observation_independent(expectation, constant_sampling_dispersion(expectation.n_elem));
 }
 
-
+// Draw with copula dependence across locations.
+// `expectation` supplies the mean at each location.
 const arma::vec QuasiBinomial::random_observation(const arma::vec &expectation) const
 {
-    if(!this->const_dispersion && dispersion_matrix.n_cols != 1)
-    {
-        Rcpp::stop("Dispersion is not constant. Cannot generate new observations without new dispersion values.");
-    }
-    arma::vec observations(expectation.n_elem, arma::fill::zeros);
-    unsigned int n_max = n_upper.n_elem > 1 ? arma::max(n_upper) : n_upper(0);
-    arma::mat uniforms1(expectation.n_elem, n_max + 1);
-    arma::mat uniforms2(expectation.n_elem, n_max);
-    for(unsigned int i = 0; i < uniforms1.n_cols; i++)
-    {
-      uniforms1.col(i) = Rcpp::as<arma::vec>(this->copula_sample(1, this->copula_object));
-    }
-    uniforms1 = uniforms1.t();
-    for(unsigned int i = 0; i < uniforms2.n_cols; i++)
-    {
-      uniforms2.col(i) = Rcpp::as<arma::vec>(this->copula_sample(1, this->copula_object));
-    }
-    uniforms2 = uniforms2.t();
-
-
-    unsigned int n;
-    double disp;
-    for(unsigned int i = 0; i < expectation.n_elem; i++)
-    {
-        n = n_upper.n_elem > 1 ? n_upper(i) : n_upper(0);
-        disp = const_dispersion ? dispersion : dispersion_matrix(i, 0);
-        observations(i) = rquasi_dependent(n, expectation(i) / n, disp, uniforms1.col(i).head(n + 1), uniforms2.col(i).head(n));
-    }
-    return observations;
+    return random_observation(expectation, constant_sampling_dispersion(expectation.n_elem));
 }
 
+// Draw independently across locations.
+// `expectation` and `dispersion_` supply the means and dispersions by location.
 const arma::vec QuasiBinomial::random_observation_independent(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
-    arma::vec observations(expectation.n_elem, arma::fill::zeros);
-    unsigned int n;
-    for(unsigned int i = 0; i < expectation.n_elem; i++)
-    {
-        n = n_upper.n_elem > 1 ? n_upper(i) : n_upper(0);
+    for (arma::uword i = 0; i < expectation.n_elem; ++i) {
+        check_sampling_dispersion(binomial::trial_count(n_upper, i), dispersion_(i));
+    }
+    arma::vec observations(expectation.n_elem);
+    for (arma::uword i = 0; i < expectation.n_elem; ++i) {
+        const auto n = binomial::trial_count(n_upper, i);
         observations(i) = rquasi(n, expectation(i) / n, dispersion_(i));
     }
     return observations;
 }
 
+// Draw with copula dependence across locations.
+// `expectation` and `dispersion_` supply the means and dispersions by location.
 const arma::vec QuasiBinomial::random_observation(const arma::vec &expectation, const arma::vec &dispersion_) const
 {
-    arma::vec observations(expectation.n_elem, arma::fill::zeros);
-    unsigned int n;
-    unsigned int n_max = n_upper.n_elem > 1 ? arma::max(n_upper) : n_upper(0);
-    arma::mat uniforms1(expectation.n_elem, n_max + 1);
+    for (arma::uword i = 0; i < expectation.n_elem; ++i) {
+        check_sampling_dispersion(binomial::trial_count(n_upper, i), dispersion_(i));
+    }
+    const auto n_max = arma::max(n_upper);
+    if (n_max == 1) {
+        const arma::vec uniforms = Rcpp::as<arma::vec>(this->copula_sample(1, this->copula_object));
+        return arma::conv_to<arma::vec>::from(uniforms < expectation);
+    }
+
+    const auto buffer_size = checked_dimension_sum(n_max, 1, "Quasi-binomial copula buffer");
+    checked_matrix_elements(expectation.n_elem, buffer_size, "Quasi-binomial copula buffer");
+    arma::mat uniforms1(expectation.n_elem, buffer_size);
     arma::mat uniforms2(expectation.n_elem, n_max);
-    for(unsigned int i = 0; i < uniforms1.n_cols; i++)
-    {
-      uniforms1.col(i) = Rcpp::as<arma::vec>(this->copula_sample(1, this->copula_object));
+    for (arma::uword i = 0; i < uniforms1.n_cols; ++i) {
+        uniforms1.col(i) = Rcpp::as<arma::vec>(this->copula_sample(1, this->copula_object));
     }
     uniforms1 = uniforms1.t();
-    for(unsigned int i = 0; i < uniforms2.n_cols; i++)
-    {
-      uniforms2.col(i) = Rcpp::as<arma::vec>(this->copula_sample(1, this->copula_object));
+    for (arma::uword i = 0; i < uniforms2.n_cols; ++i) {
+        uniforms2.col(i) = Rcpp::as<arma::vec>(this->copula_sample(1, this->copula_object));
     }
     uniforms2 = uniforms2.t();
-    for(unsigned int i = 0; i < expectation.n_elem; i++)
-    {
-        n = n_upper.n_elem > 1 ? n_upper(i) : n_upper(0);
-        observations(i) = rquasi_dependent(n, expectation(i) / n, dispersion_(i), uniforms1.col(i).head(n + 1), uniforms2.col(i).head(n));
+
+    arma::vec observations(expectation.n_elem);
+    for (arma::uword i = 0; i < expectation.n_elem; ++i) {
+        const auto n = binomial::trial_count(n_upper, i);
+        observations(i) = rquasi_dependent(n, expectation(i) / n, dispersion_(i),
+                                           uniforms1.col(i).head(n + 1), uniforms2.col(i).head(n));
     }
     return observations;
 }
@@ -108,10 +110,11 @@ const arma::vec QuasiBinomial::random_observation(const arma::vec &expectation, 
   Quasi-Log-Likelihood for Quasi-Binomial family
 */
 
-const double QuasiBinomial::log_likelihood(const double &observation, const double &expectation, const double &dispersion_) const 
+// `observation` is the response and `expectation` is its mean, with dispersion `dispersion_`.
+// `row` identifies the trial count for this location.
+const double QuasiBinomial::log_likelihood(const double &observation, const double &expectation, const double &dispersion_, arma::uword row) const 
 {
-    int n = n_upper(index_n_upper);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    int n = binomial::trial_count(n_upper, row);
     double logL_sat = R::dbinom(observation, n, observation / n, true);
     double logL_fit = R::dbinom(observation, n, expectation / n, true);
     double logL_Q = logL_sat - (logL_sat - logL_fit) / dispersion_ - 0.5 * std::log(dispersion_);
@@ -123,10 +126,11 @@ const double QuasiBinomial::log_likelihood(const double &observation, const doub
   Residuals for Quasi-Binomial family
 */
 
-const double QuasiBinomial::deviance_residual(const double &observation, const double &expectation) const
+// `observation` is the response and `expectation` is its fitted mean.
+// `row` identifies the trial count for this location.
+const double QuasiBinomial::deviance_residual(const double &observation, const double &expectation, arma::uword row) const
 {
-    int n = n_upper(index_n_upper);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    int n = binomial::trial_count(n_upper, row);
     if(observation <= 0.0)
     {
         return 2.0 * n * std::log(n / (n - expectation));
@@ -138,10 +142,12 @@ const double QuasiBinomial::deviance_residual(const double &observation, const d
     }
 }
 
-const double QuasiBinomial::pearson_residual(const double &observation, const double &expectation) const
+// Compute the squared Pearson residual before applying dispersion.
+// `observation` is the response and `expectation` is its fitted mean.
+// `row` identifies the trial count for this location.
+const double QuasiBinomial::pearson_residual(const double &observation, const double &expectation, arma::uword row) const
 {
-    int n = n_upper(index_n_upper);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
+    int n = binomial::trial_count(n_upper, row);
     double p = expectation / n;
     return std::pow(observation - expectation, 2) / (n * p * (1.0 - p));
 }
@@ -151,43 +157,25 @@ const double QuasiBinomial::pearson_residual(const double &observation, const do
   Additional methods for Quasi-Binomial family
 */
 
-const bool QuasiBinomial::valid_expectation(const arma::mat &x) const 
+// Check that means in `x` are finite and within the trial-count bounds.
+const bool QuasiBinomial::valid_expectation(const arma::mat &x) const
 {
-  bool is_valid = x.is_finite() && arma::all(arma::vectorise(x) >= 0.0);
-  if(is_valid)
-  {
-    if(n_upper.n_elem > 1)
-    {
-      return arma::all(arma::all(x <= arma::repmat(n_upper, 1, x.n_cols)));
-    } else {
-      return arma::all(arma::vectorise(x) <= n_upper(0));
-    }
-  }
-  return false;
+    return binomial::valid_expectation(x, n_upper);
+}
+
+// Check that each mean in `x` lies strictly between zero and the trial count.
+bool QuasiBinomial::valid_fit_expectation(const arma::mat &x) const
+{
+    return binomial::valid_expectation(x, n_upper, false);
 }
 
 
-const arma::mat QuasiBinomial::variance_fun(const arma::mat &link_values, const arma::mat &dispersion_) const
+// Evaluate the quasi-binomial variance at means `expectations` and dispersions `dispersion_`.
+const arma::mat QuasiBinomial::variance_fun(const arma::mat &expectations, const arma::mat &dispersion_) const
 {
-    arma::mat fitted = this->inverse_link(link_values);
-    arma::mat n_up; // (link_values.n_rows, link_values.n_cols);
-    arma::vec n_upper_dbl = arma::conv_to<arma::vec>::from(n_upper);
-    if(n_upper.n_elem > 1){
-        n_up = link_values.n_cols == 1 ? arma::repmat(n_upper_dbl, link_values.n_rows / n_upper_dbl.n_elem, 1) : arma::repmat(n_upper_dbl, 1, link_values.n_cols);
-        fitted /= n_up;
-    } else {
-      fitted = fitted / n_upper(0);
-    }
-    arma::mat ones = arma::ones(fitted.n_rows, fitted.n_cols);
-    fitted %= (ones - fitted);
-    if(n_upper.n_elem > 1)
-    {
-       fitted %= n_up; 
-    } else {
-        fitted *= n_upper(0);
-    }
-    fitted %= dispersion_;
-    return fitted;
+    arma::mat variance = binomial::variance(expectations, n_upper);
+    variance %= dispersion_;
+    return variance;
 }
 
 
@@ -207,69 +195,64 @@ const arma::mat QuasiBinomial::variance_fun(const arma::mat &link_values, const 
 class SoftClippingQuasiBinomial : public QuasiBinomial {
   protected:
     const double tuning_param;
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
+    virtual const double link_trafo(const double x, arma::uword) const;
+    virtual const double derivative_link_trafo(const double x, arma::uword) const;
   public:
+    // Configure the quasi-binomial family with a softclipping link.
+    // Dispersion may be shared or vary by location or time.
+    // `n` supplies the shared or location-specific trial counts.
+    // `constant` controls link smoothing.
+    // `copula_obj` optionally supplies dependence across locations.
     SoftClippingQuasiBinomial(const Rcpp::RObject &dispersion, const arma::uvec &n, double constant, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : QuasiBinomial(n, dispersion, false, false, copula_obj, "softclipping"), tuning_param(constant){};
-    SoftClippingQuasiBinomial(const Rcpp::RObject &dispersion, const arma::uvec &n, double constant) : QuasiBinomial(n, dispersion, false, false, "softclipping"), tuning_param(constant){};
+    // Destroy the SoftClippingQuasiBinomial object.
     virtual ~SoftClippingQuasiBinomial() = default;
 };
 
 
-const double SoftClippingQuasiBinomial::inverse_link(const double x) const
+// Map link value `x` to a mean with the softclipping inverse link.
+// `row` identifies the trial count for this location.
+const double SoftClippingQuasiBinomial::inverse_link(const double x, arma::uword row) const
 {
-    double upper = 1.0 + exp(x / tuning_param);
-    double lower = 1.0 + exp((x - 1.0) / tuning_param);
-    double value = n_upper(index_n_upper) * tuning_param * std::log(upper / lower);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
-    return value;
+    return soft_links::softclipping_mean(x, tuning_param, binomial::trial_count(n_upper, row));
 }
 
-const double SoftClippingQuasiBinomial::link(const double x) const
+// Map mean `x` to the link scale with the softclipping link.
+// `row` identifies the trial count for this location.
+const double SoftClippingQuasiBinomial::link(const double x, arma::uword row) const
 {
-    unsigned int n = n_upper(index_n_upper);
-    double upper = std::exp(x / (n * tuning_param)) - 1.0;
-    double lower = 1.0 - std::exp((x - n) / (n * tuning_param));
-    double value = tuning_param * std::log(upper / lower);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
-    return value;
+    return soft_links::softclipping_link(x, tuning_param, binomial::trial_count(n_upper, row));
 }
 
-const double SoftClippingQuasiBinomial::derivative_inverse_link(const double x) const
+// Evaluate the softclipping inverse-link slope at link value `x`.
+// `row` identifies the trial count for this location.
+const double SoftClippingQuasiBinomial::derivative_inverse_link(const double x, arma::uword row) const
 {
-  double val_first = exp(x / tuning_param) / (1.0 + exp(x / tuning_param));
-  double val_second = exp((x - 1.0) / tuning_param) / (1.0 + exp((x - 1.0) / tuning_param));
-  double value = n_upper(index_n_upper) * (val_first - val_second);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
-  return value;
+    return soft_links::softclipping_derivative(x, tuning_param, binomial::trial_count(n_upper, row));
 }
 
-const double SoftClippingQuasiBinomial::observation_trafo(const double x) const
+// Divide observed count `x` by the trial count to obtain the autoregressive predictor.
+// `row` identifies the trial count for this location.
+const double SoftClippingQuasiBinomial::observation_trafo(const double x, arma::uword row) const
 {
-  double value = x / n_upper(index_n_upper);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
+  double value = x / binomial::trial_count(n_upper, row);
   return value;
 }
 
 
-const double SoftClippingQuasiBinomial::link_trafo(const double x) const
+// Convert past link value `x` to a success probability for feedback via softclipping.
+const double SoftClippingQuasiBinomial::link_trafo(const double x, arma::uword) const
 {
-    unsigned int n = n_upper(index_n_upper);  
-    double value = inverse_link(x) / n;
-    // index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
-    return value;
+    return soft_links::softclipping_mean(x, tuning_param);
 }
 
-const double SoftClippingQuasiBinomial::derivative_link_trafo(const double x) const
+// Evaluate the feedback transformation slope at link value `x`.
+const double SoftClippingQuasiBinomial::derivative_link_trafo(const double x, arma::uword) const
 {
-  unsigned int n = n_upper(index_n_upper);
-  double value = derivative_inverse_link(x) / n;
-  // index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
-  return value;
+    return soft_links::softclipping_derivative(x, tuning_param);
 }
 
 
@@ -284,60 +267,52 @@ const double SoftClippingQuasiBinomial::derivative_link_trafo(const double x) co
 
 class IdentityQuasiBinomial : public QuasiBinomial {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
   public:
+    // Configure the quasi-binomial family with an identity link.
+    // Dispersion may be shared or vary by location or time.
+    // `n` supplies the shared or location-specific trial counts.
+    // `copula_obj` optionally supplies dependence across locations.
     IdentityQuasiBinomial(const Rcpp::RObject dispersion, const arma::uvec &n, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : QuasiBinomial(n, dispersion, false, true, copula_obj, "identity"){};
-    IdentityQuasiBinomial(const Rcpp::RObject dispersion, const arma::uvec &n) : QuasiBinomial(n, dispersion, false, true, "identity"){};
+    // Destroy the IdentityQuasiBinomial object.
     virtual ~IdentityQuasiBinomial() = default;
 };
 
 
-const double IdentityQuasiBinomial::inverse_link(const double x) const
+// Map link value `x` to a mean with the identity inverse link.
+// `row` identifies the trial count for this location.
+const double IdentityQuasiBinomial::inverse_link(const double x, arma::uword row) const
 {
-    double value = n_upper(index_n_upper) * x; // x is already in the range [0, 1]
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    double value = binomial::trial_count(n_upper, row) * x; // x is already in the range [0, 1]
     return value;
 }
 
-const double IdentityQuasiBinomial::link(const double x) const
+// Map mean `x` to the link scale with the identity link.
+// `row` identifies the trial count for this location.
+const double IdentityQuasiBinomial::link(const double x, arma::uword row) const
 {
-    double value = x / n_upper(index_n_upper);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    double value = x / binomial::trial_count(n_upper, row);
     return value;
 }
 
-const double IdentityQuasiBinomial::derivative_inverse_link(const double x) const
+// Evaluate the identity inverse-link slope at link value `x`.
+// `row` identifies the trial count for this location.
+const double IdentityQuasiBinomial::derivative_inverse_link(const double x, arma::uword row) const
 {
-  double value = n_upper(index_n_upper);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+  double value = binomial::trial_count(n_upper, row);
   return value;
 }
 
-const double IdentityQuasiBinomial::observation_trafo(const double x) const
+// Divide observed count `x` by the trial count to obtain the autoregressive predictor.
+// `row` identifies the trial count for this location.
+const double IdentityQuasiBinomial::observation_trafo(const double x, arma::uword row) const
 {
-    double value = x / n_upper(index_n_upper);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    double value = x / binomial::trial_count(n_upper, row);
     return value;
 }
-
-
-const double IdentityQuasiBinomial::link_trafo(const double x) const
-{
-    return x;
-}
-
-const double IdentityQuasiBinomial::derivative_link_trafo(const double x) const
-{
-  return 1.0;
-}
-
-
-
 
 
 /*
@@ -349,47 +324,56 @@ const double IdentityQuasiBinomial::derivative_link_trafo(const double x) const
 
 class LogitQuasiBinomial : public QuasiBinomial {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
+    virtual const double link_trafo(const double x, arma::uword) const;
+    virtual const double derivative_link_trafo(const double x, arma::uword) const;
   public:
+    // Configure the quasi-binomial family with a logit link.
+    // Dispersion may be shared or vary by location or time.
+    // `n` supplies the shared or location-specific trial counts.
+    // `copula_obj` optionally supplies dependence across locations.
     LogitQuasiBinomial(const Rcpp::RObject dispersion, const arma::uvec &n, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : QuasiBinomial(n, dispersion, false, false, copula_obj, "logit"){};
-    LogitQuasiBinomial(const Rcpp::RObject dispersion, const arma::uvec &n) : QuasiBinomial(n, dispersion, false, false, "logit"){};
+    // Destroy the LogitQuasiBinomial object.
     virtual ~LogitQuasiBinomial() = default;
 };
 
-const double LogitQuasiBinomial::inverse_link(const double x) const
+// Map link value `x` to a mean with the logit inverse link.
+// `row` identifies the trial count for this location.
+const double LogitQuasiBinomial::inverse_link(const double x, arma::uword row) const
 {
-  double value = n_upper(index_n_upper) / (1.0 + exp(-x));
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+  double value = binomial::trial_count(n_upper, row) / (1.0 + exp(-x));
   return value;
 }
 
-const double LogitQuasiBinomial::link(const double x) const
+// Map mean `x` to the link scale with the logit link.
+// `row` identifies the trial count for this location.
+const double LogitQuasiBinomial::link(const double x, arma::uword row) const
 {
-  double p = x / n_upper(index_n_upper);
+  double p = x / binomial::trial_count(n_upper, row);
   double value = log(p / (1.0 - p));
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
   return value;
 }
 
-const double LogitQuasiBinomial::derivative_inverse_link(const double x) const
+// Evaluate the logit inverse-link slope at link value `x`.
+// `row` identifies the trial count for this location.
+const double LogitQuasiBinomial::derivative_inverse_link(const double x, arma::uword row) const
 {
-  double value = n_upper(index_n_upper) / (1.0 + exp(-x));
+  double value = binomial::trial_count(n_upper, row) / (1.0 + exp(-x));
   value *= 1.0 - 1.0 / (1 + exp(-x));
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
   return value;
 }
 
-const double LogitQuasiBinomial::link_trafo(const double x) const
+// Convert past link value `x` to a success probability for feedback via logit.
+const double LogitQuasiBinomial::link_trafo(const double x, arma::uword) const
 {
   return 1.0 / (1.0 + exp(-x));
 }
 
-const double LogitQuasiBinomial::derivative_link_trafo(const double x) const
+// Evaluate the feedback transformation slope at link value `x`.
+const double LogitQuasiBinomial::derivative_link_trafo(const double x, arma::uword) const
 {
   double value = 1.0 / (1.0 + exp(-x));
   value *= 1.0 - 1.0 / (1 + exp(-x));
@@ -398,10 +382,11 @@ const double LogitQuasiBinomial::derivative_link_trafo(const double x) const
 
 
 
-const double LogitQuasiBinomial::observation_trafo(const double x) const
+// Divide observed count `x` by the trial count to obtain the autoregressive predictor.
+// `row` identifies the trial count for this location.
+const double LogitQuasiBinomial::observation_trafo(const double x, arma::uword row) const
 {
-  double value = x / n_upper(index_n_upper);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
+  double value = x / binomial::trial_count(n_upper, row);
   return value;
 }
 
@@ -415,55 +400,65 @@ const double LogitQuasiBinomial::observation_trafo(const double x) const
 
 class ProbitQuasiBinomial : public QuasiBinomial {
   protected:
-    virtual const double inverse_link(const double x) const;
-    virtual const double link(const double x) const;
-    virtual const double derivative_inverse_link(const double x) const;
-    virtual const double observation_trafo(const double x) const;
-    virtual const double link_trafo(const double x) const;
-    virtual const double derivative_link_trafo(const double x) const;
+    virtual const double inverse_link(const double x, arma::uword) const;
+    virtual const double link(const double x, arma::uword) const;
+    virtual const double derivative_inverse_link(const double x, arma::uword) const;
+    virtual const double observation_trafo(const double x, arma::uword) const;
+    virtual const double link_trafo(const double x, arma::uword) const;
+    virtual const double derivative_link_trafo(const double x, arma::uword) const;
   public:
+    // Configure the quasi-binomial family with a probit link.
+    // Dispersion may be shared or vary by location or time.
+    // `n` supplies the shared or location-specific trial counts.
+    // `copula_obj` optionally supplies dependence across locations.
     ProbitQuasiBinomial(const Rcpp::RObject dispersion, const arma::uvec &n, const Rcpp::Nullable<Rcpp::S4> &copula_obj) : QuasiBinomial(n, dispersion, false, false, copula_obj, "probit"){};
-    ProbitQuasiBinomial(const Rcpp::RObject dispersion, const arma::uvec &n) : QuasiBinomial(n, dispersion, false, false, "probit"){};
+    // Destroy the ProbitQuasiBinomial object.
     virtual ~ProbitQuasiBinomial() = default;
 };
 
-const double ProbitQuasiBinomial::inverse_link(const double x) const
+// Map link value `x` to a mean with the probit inverse link.
+// `row` identifies the trial count for this location.
+const double ProbitQuasiBinomial::inverse_link(const double x, arma::uword row) const
 {
-    double value = n_upper(index_n_upper) * R::pnorm( x, 0.0, 1.0, true, false);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    double value = binomial::trial_count(n_upper, row) * R::pnorm( x, 0.0, 1.0, true, false);
     return value;
 }
 
-const double ProbitQuasiBinomial::link(const double x) const
+// Map mean `x` to the link scale with the probit link.
+// `row` identifies the trial count for this location.
+const double ProbitQuasiBinomial::link(const double x, arma::uword row) const
 {
-    double value = R::qnorm( x / n_upper(index_n_upper), 0.0, 1.0, true, false);
-    index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+    double value = R::qnorm( x / binomial::trial_count(n_upper, row), 0.0, 1.0, true, false);
     return value;
 }
 
-const double ProbitQuasiBinomial::derivative_inverse_link(const double x) const
+// Evaluate the probit inverse-link slope at link value `x`.
+// `row` identifies the trial count for this location.
+const double ProbitQuasiBinomial::derivative_inverse_link(const double x, arma::uword row) const
 {
-  double value = n_upper(index_n_upper) * R::dnorm( x, 0.0, 1.0, false);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem; // Update index for next call
+  double value = binomial::trial_count(n_upper, row) * R::dnorm( x, 0.0, 1.0, false);
   return value;
 }
 
-const double ProbitQuasiBinomial::link_trafo(const double x) const
+// Convert past link value `x` to a success probability for feedback via probit.
+const double ProbitQuasiBinomial::link_trafo(const double x, arma::uword) const
 {
     return R::pnorm( x, 0.0, 1.0, true, false);;
 }
 
-const double ProbitQuasiBinomial::derivative_link_trafo(const double x) const
+// Evaluate the feedback transformation slope at link value `x`.
+const double ProbitQuasiBinomial::derivative_link_trafo(const double x, arma::uword) const
 {
   return R::dnorm( x, 0.0, 1.0, false);
 }
 
 
 
-const double ProbitQuasiBinomial::observation_trafo(const double x) const
+// Divide observed count `x` by the trial count to obtain the autoregressive predictor.
+// `row` identifies the trial count for this location.
+const double ProbitQuasiBinomial::observation_trafo(const double x, arma::uword row) const
 {
-  double value = x / n_upper(index_n_upper);
-  index_n_upper = (index_n_upper + 1) % n_upper.n_elem;
+  double value = x / binomial::trial_count(n_upper, row);
   return value;
 }
 
@@ -474,7 +469,8 @@ const double ProbitQuasiBinomial::observation_trafo(const double x) const
 */
 
 
-QuasiBinomial* QuasiBinomial::create(const Rcpp::List &family, Rcpp::S4& copula_obj)
+// `family` supplies the R family settings, and `copula_obj` supplies spatial dependence.
+QuasiBinomial* QuasiBinomial::create(const Rcpp::List &family, const Rcpp::Nullable<Rcpp::S4> &copula_obj)
 {
   
   std::string link = Rcpp::as<std::string>(family["link"]);
@@ -498,28 +494,5 @@ QuasiBinomial* QuasiBinomial::create(const Rcpp::List &family, Rcpp::S4& copula_
     return new ProbitQuasiBinomial(dispersion, n, copula_obj);
   } else {
     throw std::invalid_argument("The desired link is currently not yet implemented.");
-  }
-}
-
-QuasiBinomial* QuasiBinomial::create(const Rcpp::List &family)
-{
-  std::string link = Rcpp::as<std::string>(family["link"]);
-  Rcpp::IntegerVector size = family["size"];
-  arma::uvec n = Rcpp::as<arma::uvec>(size);
-  Rcpp::RObject dispersion = family["dispersion"];
-  if(link == "identity")
-  {
-    return new IdentityQuasiBinomial(dispersion, n);
-  } else if(link == "softclipping")
-  {
-    Rcpp::NumericVector temp_const = family["const"];
-    double constant = temp_const[0];
-    return new SoftClippingQuasiBinomial(dispersion, n, constant);
-  } else if(link == "logit") {
-      return new LogitQuasiBinomial(dispersion, n);
-  } else if(link == "probit") {
-      return new ProbitQuasiBinomial(dispersion, n);
-  } else {
-      throw std::invalid_argument("The desired link is currently not yet implemented.");
   }
 }

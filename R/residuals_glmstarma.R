@@ -1,25 +1,36 @@
 # -----------------------------------------------------------------------------
 # File: residuals_glmstarma.R
-# Purpose: Implement S3 method 'residuals' for glmSTARMA models
+# Purpose: Implement S3 residuals methods for glmSTARMA models
 # Author: Steffen Maletz
-# Last modified: 2025-12-05
+# Last modified: 2026-12-17
 # -----------------------------------------------------------------------------
 
 #' @rdname residuals-glmstarma
 #' @name residuals.glmstarma
 #' @aliases residuals.glmstarma residuals.dglmstarma
-#' @title Residuals for glmstarma and dglmstarma Models
+#' @title Residuals of \code{glmstarma} and \code{dglmstarma} Models
 #' @description Compute residuals for fitted \code{glmstarma} and \code{dglmstarma} models.
 #' @param object A fitted \code{glmstarma} or \code{dglmstarma} object.
-#' @param type Type of residuals to compute. Options are \code{"response"} (raw residuals), \code{"pearson"}. See details.
-#' @param drop_init Logical; if \code{TRUE}, initial first \code{max_time_lag} columns of residuals are dropped.
-#' @param ignore_dispersion Logical; if \code{TRUE}, values are not scaled by the dispersion parameter
-#' @return A matrix of residuals.
+#' @param type Type of residuals to compute. Choose \code{"response"} (the default),
+#'   \code{"pearson"}, or \code{"deviance"}.
+#' @param drop_init Logical. If \code{TRUE}, drop the first \code{max_time_lag} columns
+#'   of the mean model.
+#' @param ignore_dispersion Logical. Whether to omit the fitted dispersion when
+#'   computing Pearson and deviance residuals.
+#' @return A matrix with one row per location and one column per retained time point.
 #' @details The \code{type} argument specifies the type of residuals to compute:
 #' * \code{"response"}: Raw residuals, computed as the difference between observed and fitted values.
 #' * \code{"pearson"}: Pearson residuals, defined as \deqn{r_i = \frac{y_i - \mu_i}{\sqrt{V(\mu_i)}}}, where \eqn{V(\mu_i)} is the variance function of the specified family.
-#' * \code{"deviance"}: Deviance residuals, defined as \deqn{r_i = 2 \cdot (\ell(y_i; y_i) - \ell(y_i; \mu_i)),} i.e. the log-likelihood difference of a saturated model and the fitted model.
-#' If \code{ignore_dispersion} is set to \code{FALSE}, pearson and deviance residuals are scaled by the dispersion parameter(s).
+#' * \code{"deviance"}: Deviance residuals, defined as
+#'   \deqn{r_i = \mathrm{sign}(y_i - \mu_i) \sqrt{d(y_i, \mu_i)},}
+#'   where \eqn{d(y_i, \mu_i)} is the unit deviance of the specified family.
+#'
+#' For families with a multiplicative dispersion parameter \eqn{\phi_i},
+#' \code{ignore_dispersion = FALSE} divides Pearson and deviance residuals by
+#' \eqn{\sqrt{\phi_i}}. For negative binomial models, this setting uses the
+#' negative binomial variance and deviance at the fitted dispersion. The default
+#' \code{ignore_dispersion = TRUE} uses the corresponding Poisson quantities.
+#' When initial columns are retained and dispersion values cover only the fitted time window, the initial columns use dispersion 1.
 #' @examples
 #' \donttest{
 #' dat <- load_data("chickenpox", directory = tempdir())
@@ -30,15 +41,15 @@
 #' model_autoregressive <- list(past_obs = rep(1, 7))
 #' fit <- glmstarma(chickenpox, model_autoregressive, W_hungary, family = vpoisson("log"),
 #'                  covariates = list(population = population_hungary))
-#' residuals(fit)
+#' residuals(fit, type = "deviance")
 #'
 #' mean_model <- list(past_obs = rep(1, 7))
 #' dispersion_model <- list(past_obs = 1)
-#' fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"),
+#' fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
 #'                    dispersion_link = "log",
 #'                    wlist = W_hungary, 
-#'                    mean_covariates = list(population = population_hungary))
-#' residuals(fit2)
+#'                    covariates_mean = list(population = population_hungary))
+#' residuals(fit2, type = "deviance", ignore_dispersion = FALSE)
 #' }
 #' @exportS3Method stats::residuals
 residuals.glmstarma <- function(object, type = c("response", "pearson", "deviance"), drop_init = TRUE, ignore_dispersion = TRUE){
@@ -48,11 +59,20 @@ residuals.glmstarma <- function(object, type = c("response", "pearson", "devianc
     if(is.null(disp)){
         disp <- object$family$dispersion
     }
+    if (is.matrix(disp)) {
+        if (ncol(disp) == 1L) {
+            disp <- drop(disp)
+        } else if (ncol(disp) < ncol(res)) {
+            # The initial columns have no fitted dispersion values.
+            disp <- cbind(matrix(1, nrow(res), ncol(res) - ncol(disp)), disp)
+        }
+    }
     if(type == "pearson"){
         res <- res / sqrt(object$family$variance(object$fitted.values, disp, ignore_dispersion))
     }
     if(type == "deviance"){
-        res <- object$family$dev.resids(object$ts, object$fitted.values, disp, ignore_dispersion)
+        deviance <- object$family$dev.resids(object$ts, object$fitted.values, disp, ignore_dispersion)
+        res <- sign(res) * sqrt(pmax(deviance, 0))
     }
     if(drop_init && object$max_time_lag > 0){
         res <- res[, -seq(object$max_time_lag), drop = FALSE]
@@ -74,7 +94,9 @@ residuals.dglmstarma <- function(object, type = c("response", "pearson", "devian
         res <- res / sqrt(object$mean$family$variance(object$mean$fitted.values, dispersion_est, ignore_dispersion))
     }
     if(type == "deviance"){
-        res <- object$mean$family$dev.resids(object$mean$ts, object$mean$fitted.values, dispersion_est, ignore_dispersion)
+        deviance <- object$mean$family$dev.resids(object$mean$ts, object$mean$fitted.values,
+                                                 dispersion_est, ignore_dispersion)
+        res <- sign(res) * sqrt(pmax(deviance, 0))
     }
     if(drop_init && object$mean$max_time_lag > 0){
         res <- res[, -seq(object$mean$max_time_lag), drop = FALSE]

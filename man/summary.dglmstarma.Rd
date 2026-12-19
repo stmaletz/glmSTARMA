@@ -2,7 +2,7 @@
 % Please edit documentation in R/summary_glmstarma.R
 \name{summary.dglmstarma}
 \alias{summary.dglmstarma}
-\title{Summarize a dglmstarma Model}
+\title{Summarize \code{dglmstarma} Model Results}
 \usage{
 \method{summary}{dglmstarma}(object, phi = 1, alternative = c("two.sided", "less", "greater"), ...)
 }
@@ -52,9 +52,9 @@ population_hungary <- dat$population_hungary
 W_hungary <- dat$W_hungary
 mean_model <- list(past_obs = rep(1, 7))
 dispersion_model <- list(past_obs = 1)
-fit <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"), 
+fit <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
                    dispersion_link = "log", wlist = W_hungary, 
-                   mean_covariates = list(population = population_hungary))
+                   covariates_mean = list(population = population_hungary))
 summary(fit)
 }
 }

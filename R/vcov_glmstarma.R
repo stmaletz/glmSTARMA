@@ -1,12 +1,11 @@
 # -----------------------------------------------------------------------------
 # File: vcov_glmstarma.R
-# Purpose: Implement S3 method 'vcov' for glmSTARMA models
+# Purpose: Extract sandwich covariance matrices from GLM and DGLM fits
 # Author: Steffen Maletz
-# Last modified: 2025-12-14
+# Last modified: 2026-12-17
 # -----------------------------------------------------------------------------
 
-
-#' @title Variance-Covariance Matrix for glmstarma and dglmstarma objects
+#' @title Variance-Covariance Matrix of \code{glmstarma} and \code{dglmstarma} Objects
 #' @description Computes the variance-covariance matrix for \code{glmstarma} and \code{dglmstarma} objects.
 #' @param object An object of class \code{glmstarma} or \code{dglmstarma} for which the variance-covariance matrix is to be computed.
 #' @param return_value A character string specifying which variance-covariance matrix to return. Options are "mean", "dispersion", or "both". Default is "mean".
@@ -34,10 +33,10 @@
 #'
 #' mean_model <- list(past_obs = rep(1, 7))
 #' dispersion_model <- list(past_obs = 1)
-#' fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, mean_family = vquasipoisson("log"),
+#' fit2 <- dglmstarma(chickenpox, mean_model, dispersion_model, family = vquasipoisson("log"),
 #'                    dispersion_link = "log",
 #'                    wlist = W_hungary, 
-#'                    mean_covariates = list(population = population_hungary))
+#'                    covariates_mean = list(population = population_hungary))
 #' vcov(fit2)
 #' vcov(fit2, return_value = "dispersion")
 #' vcov(fit2, return_value = "both")
@@ -53,8 +52,15 @@ vcov.dglmstarma <- function(object, return_value = c("mean", "dispersion", "both
     if(return_value %in% c("dispersion", "both")){
         dispersion_vcov <- object$dispersion$variance_estimation
         if(is.null(dispersion_vcov)){
-            dispersion_vcov <- 2 * diag(drop(object$dispersion$coefficients)^2) / ifelse(length(object$dispersion$coefficients) == 1, 
-            object$mean$n_obs_effective - length(object$mean$coefficients), object$mean$n_obs_effective - length(object$mean$coefficients) / object$target_dim)
+            coefficients <- drop(object$dispersion$coefficients)
+            df <- as.double(object$target_dim) * object$mean$n_obs_effective -
+                length(object$mean$coefficients)
+            if (df <= 0) {
+                stop("The fast DGLM dispersion fit requires positive residual degrees of freedom.",
+                     call. = FALSE)
+            }
+            if (length(coefficients) > 1L) df <- df / object$target_dim
+            dispersion_vcov <- 2 * diag(coefficients^2, nrow = length(coefficients)) / df
         }
     }
     if(return_value == "mean"){
