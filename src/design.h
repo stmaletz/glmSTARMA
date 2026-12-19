@@ -3,7 +3,7 @@
     File: design.h
     Purpose: Build the model design and propagate fitted links and derivatives
     Author: Steffen Maletz
-    Last modified: 2026-12-17
+    Last modified: 2026-12-19
 -----------------------------------------------------------------------------
 */
 
@@ -59,7 +59,7 @@ class Design
             design_matrix.col(orders->n_param_ma) = arma::ones<arma::vec>(design_matrix.n_rows);
         } else {
             arma::mat identity = arma::eye(ts.n_rows, ts.n_rows);
-            for(int i = 0; i < orders->n_obs_effective; i++){
+            for(unsigned int i = 0; i < orders->n_obs_effective; i++){
                 check_interrupt_periodically(i);
                 design_matrix.submat(i * ts.n_rows, orders->n_param_ma,
                                      (i + 1) * ts.n_rows - 1,

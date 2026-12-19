@@ -3,7 +3,7 @@
     File: neighbors.cpp
     Purpose: Implement spatial weighting with dense and sparse neighborhood matrices
     Author: Steffen Maletz
-    Last modified: 2026-12-17
+    Last modified: 2026-12-19
 -----------------------------------------------------------------------------
 */
 
@@ -17,7 +17,7 @@
 // Multiply the location rows of `x` by the sparse weights for spatial `order`.
 arma::mat SparseNeighborhood::multiply_with_x(const int &order, const arma::mat &x) const
 {
-    if(order < max_order && !is_empty){
+    if(static_cast<unsigned int>(order) < max_order && !is_empty){
         return (*wlist)(order) * x;
     } else if(is_empty) {
         return x;
@@ -69,7 +69,7 @@ arma::mat SparseNeighborhood::multiply_param_with_x(const int &index, const arma
 // Multiply the location rows of `x` by the dense weights for spatial `order`.
 arma::mat DenseNeighborhood::multiply_with_x(const int &order, const arma::mat &x) const 
 {
-    if(order < max_order)
+    if(static_cast<unsigned int>(order) < max_order)
     {
         return wlist->slice(order) * x;
     } else {
@@ -160,10 +160,10 @@ Neighborhood* Neighborhood::create(const Rcpp::List &wlist, const double &sparsi
     if(!use_sparsity){
         return new DenseNeighborhood(wlist);
     } else {
-        const unsigned int K   = wlist.size();
+        const R_xlen_t K = wlist.size();
         const unsigned int dim = get_matrix_dim(wlist[0]);
         std::size_t non_zero_total = 0;
-        for (int i = 0; i < K; ++i) {
+        for (R_xlen_t i = 0; i < K; ++i) {
             non_zero_total += count_nonzero(wlist[i]);
         }
         const double total_entries = static_cast<double>(K) * dim * dim;

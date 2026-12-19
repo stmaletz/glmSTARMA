@@ -3,7 +3,7 @@
     File: covariates.h
     Purpose: Declare the native covariate representations and their collection
     Author: Steffen Maletz
-    Last modified: 2026-12-17
+    Last modified: 2026-12-19
 -----------------------------------------------------------------------------
 */
 
@@ -90,10 +90,11 @@ class SpatialConstantCovariate : public Covariate {
     // beyond the series.
     arma::vec get_values_at(int t){
         if(t >= burn_in){
-            if(t - burn_in >= values.n_elem){
+            const auto time_index = static_cast<arma::uword>(t - burn_in);
+            if(time_index >= values.n_elem){
                 returned_value.fill(values(values.n_elem - 1));
             } else {
-                returned_value.fill(values(t - burn_in));
+                returned_value.fill(values(time_index));
             }
         } else {
             returned_value.zeros();
@@ -126,10 +127,11 @@ class DefaultCovariate : public Covariate {
     // the series.
     arma::vec get_values_at(int t){
         if(t >= burn_in){
-            if(t - burn_in >= values.n_cols){
+            const auto time_index = static_cast<arma::uword>(t - burn_in);
+            if(time_index >= values.n_cols){
                 return values.col(values.n_cols - 1);
             } else {
-                return values.col(t - burn_in);
+                return values.col(time_index);
             }
         } else {
             return arma::zeros(values.n_rows);
@@ -158,7 +160,6 @@ class CovariateList {
     const unsigned int dim;
     arma::uvec time_variant_covariates;
     const int burn_in;
-    friend class CovariateList;
     public:
     std::vector<std::unique_ptr<Covariate>> list_of_covariates;
     unsigned int n_covariates;

@@ -3,7 +3,7 @@
     File: fitting.cpp
     Purpose: Implement the native optim and NLopt optimizer backends
     Author: Steffen Maletz
-    Last modified: 2026-12-17
+    Last modified: 2026-12-19
 -----------------------------------------------------------------------------
 */
 
@@ -468,13 +468,13 @@ class nloptr : public FittingObject {
         */
         const arma::uvec& temp = *static_cast<const arma::uvec*>(func_data);
         if(grad){
-            for(int i = 0; i < n; i++)
+            for(unsigned int i = 0; i < n; i++)
             {
                 grad[i] = temp(i) > 0 ? x[i] / std::sqrt( x[i] * x[i] + 1e-5) : 0.0;
             }
         }
         double value = 0.0;
-        for(int i = 0; i < n; i++)
+        for(unsigned int i = 0; i < n; i++)
         {
             value += temp(i) * std::sqrt( x[i] * x[i] + 1e-5);
         }
@@ -506,12 +506,12 @@ class nloptr : public FittingObject {
         */
         const arma::uvec& temp = *static_cast<const arma::uvec*>(func_data);
         double value = 0.0;
-        for(int i = 0; i < n; i++)
+        for(unsigned int i = 0; i < n; i++)
         {
             value += temp(i) * x[i];
         }
         if(grad){
-            for(int i = 0; i < n; i++)
+            for(unsigned int i = 0; i < n; i++)
             {
                 grad[i] = temp(i) > 0 ? -1.0 : 0.0;
             }
@@ -544,12 +544,12 @@ class nloptr : public FittingObject {
         */
         const arma::uvec& temp = *static_cast<const arma::uvec*>(func_data);
         double value = 0.0;
-        for(int i = 0; i < n; i++)
+        for(unsigned int i = 0; i < n; i++)
         {
             value += temp(i) * x[i];
         }
         if(grad){
-            for(int i = 0; i < n; i++)
+            for(unsigned int i = 0; i < n; i++)
             {
                 grad[i] = temp(i) > 0 ? 1.0 : 0.0;
             }

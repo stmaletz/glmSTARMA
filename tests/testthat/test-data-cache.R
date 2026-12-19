@@ -5,8 +5,11 @@ test_that("load_data publishes a complete download and reuses the cache", {
     testthat::local_mocked_bindings(
         download.file = function(url, destfile, ...) {
             downloads <<- downloads + 1L
-            expect_identical(dirname(destfile), directory)
-            expect_false(identical(destfile, cache_file))
+            expect_identical(
+                normalizePath(dirname(destfile), winslash = "/", mustWork = TRUE),
+                normalizePath(directory, winslash = "/", mustWork = TRUE)
+            )
+            expect_false(identical(basename(destfile), basename(cache_file)))
             if (downloads == 2L) {
                 expect_identical(load_data("rota", directory = directory)$dataset, 1L)
             }
